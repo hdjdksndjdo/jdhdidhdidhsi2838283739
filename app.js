@@ -977,22 +977,99 @@ function renderSetlistsView() {
   } else {
     const evA = completed.find(e => e.event_id === state.compareEventA) || completed[0];
     const evB = completed.find(e => e.event_id === state.compareEventB) || completed[1] || completed[0];
-    const namesA = new Set((evA ? evA.setlist : []).map(s => s.name));
-    const namesB = new Set((evB ? evB.setlist : []).map(s => s.name));
-    const onlyA = (evA ? evA.setlist : []).filter(s => !namesB.has(s.name));
-    const onlyB = (evB ? evB.setlist : []).filter(s => !namesA.has(s.name));
+    const setlistA = evA ? (evA.setlist || []) : [];
+    const setlistB = evB ? (evB.setlist || []) : [];
+
+    // song_id があれば ID で比較（なければ曲名で比較）
+    const getKey = s => s.song_id || s.name;
+    const keysA = new Set(setlistA.map(getKey));
+    const keysB = new Set(setlistB.map(getKey));
+    const mapB = new Map();
+    setlistB.forEach(s => {
+      const k = getKey(s);
+      if (!mapB.has(k)) mapB.set(k, s);
+    });
+
+    const onlyA = setlistA.filter(s => !keysB.has(getKey(s)));
+    const onlyB = setlistB.filter(s => !keysA.has(getKey(s)));
+
+    // 共通の曲を抽出（A・Bそれぞれの曲順も保持）
+    const seenCommon = new Set();
+    const common = [];
+    setlistA.forEach(s => {
+      const k = getKey(s);
+      if (keysB.has(k) && !seenCommon.has(k)) {
+        seenCommon.add(k);
+        const matchB = mapB.get(k);
+        common.push({
+          song_id: s.song_id || (matchB ? matchB.song_id : null),
+          name: s.name,
+          noA: s.no,
+          noB: matchB ? matchB.no : null
+        });
+      }
+    });
+
+    // song_id が未設定でも曲名が一致すれば詳細へ飛べるように補完
+    const resolveSongId = s => {
+      if (s.song_id) return s.song_id;
+      const hit = DB.songs.find(x => x.title === s.name);
+      return hit ? hit.song_id : null;
+    };
+
+    const renderSongRow = s => {
+      const sid = resolveSongId(s);
+      return `
+        <div class="py-1 flex items-start gap-1">
+          <span class="text-slate-400 font-bold flex-shrink-0">${s.no}.</span>
+          ${sid
+            ? `<button onclick="navigateTo('song_detail',{songId:'${sid}'})" class="font-bold theme-text hover:underline text-left leading-snug">${escapeHtml(s.name)} &gt;</button>`
+            : `<span class="font-semibold text-slate-700 leading-snug">${escapeHtml(s.name)}</span>`
+          }
+        </div>
+      `;
+    };
+
     body = `
       <section class="portal-card p-3.5 space-y-3">
         <select onchange="state.compareEventA=this.value; renderApp();" class="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold">${completed.map(e => `<option value="${e.event_id}" ${evA && e.event_id === evA.event_id ? 'selected' : ''}>A: ${e.date} ${escapeHtml(e.title)}</option>`).join('')}</select>
         <select onchange="state.compareEventB=this.value; renderApp();" class="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold">${completed.map(e => `<option value="${e.event_id}" ${evB && e.event_id === evB.event_id ? 'selected' : ''}>B: ${e.date} ${escapeHtml(e.title)}</option>`).join('')}</select>
+
         <div class="grid grid-cols-2 gap-2.5 text-xs">
-          <div class="p-2.5 rounded-xl border border-sky-200 bg-sky-50/40"><div class="font-bold theme-text mb-1.5">Aのみ (${onlyA.length}曲)</div>${onlyA.map(s => `<div class="py-0.5 font-semibold">${s.no}. ${escapeHtml(s.name)}</div>`).join('') || '<span class="text-slate-400">なし</span>'}</div>
-          <div class="p-2.5 rounded-xl border border-rose-200 bg-rose-50/40"><div class="font-bold text-rose-600 mb-1.5">Bのみ (${onlyB.length}曲)</div>${onlyB.map(s => `<div class="py-0.5 font-semibold">${s.no}. ${escapeHtml(s.name)}</div>`).join('') || '<span class="text-slate-400">なし</span>'}</div>
+          <div class="p-2.5 rounded-xl border border-sky-200 bg-sky-50/40">
+            <div class="font-bold theme-text mb-1.5">Aのみ (${onlyA.length}曲)</div>
+            ${onlyA.length > 0 ? onlyA.map(renderSongRow).join('') : '<span class="text-slate-400">なし</span>'}
+          </div>
+          <div class="p-2.5 rounded-xl border border-rose-200 bg-rose-50/40">
+            <div class="font-bold text-rose-600 mb-1.5">Bのみ (${onlyB.length}曲)</div>
+            ${onlyB.length > 0 ? onlyB.map(renderSongRow).join('') : '<span class="text-slate-400">なし</span>'}
+          </div>
+        </div>
+
+        <div class="p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/40 text-xs">
+          <div class="font-bold text-emerald-700 mb-1.5">共通の曲 (${common.length}曲)</div>
+          ${common.length > 0 ? `
+            <div class="divide-y divide-emerald-100">
+              ${common.map(s => {
+                const sid = resolveSongId(s);
+                return `
+                  <div class="py-1.5 flex items-center justify-between gap-2">
+                    ${sid
+                      ? `<button onclick="navigateTo('song_detail',{songId:'${sid}'})" class="font-bold theme-text hover:underline text-left truncate">${escapeHtml(s.name)} &gt;</button>`
+                      : `<span class="font-semibold text-slate-800 truncate">${escapeHtml(s.name)}</span>`
+                    }
+                    <span class="text-[10px] font-bold text-slate-500 whitespace-nowrap flex-shrink-0">A:${s.noA}曲目 / B:${s.noB}曲目</span>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : '<span class="text-slate-400">なし</span>'}
         </div>
       </section>
     `;
   }
 
+  
   return `
     <div class="pt-3 px-3.5 space-y-3">
       <div class="bg-white p-1 rounded-xl border border-slate-200 grid grid-cols-3 gap-1">

@@ -222,8 +222,8 @@ function formatNumberJa(num) {
   if (num >= 10000) return Math.round(num / 10000).toLocaleString() + '万回';
   return Number(num).toLocaleString() + '回';
 }
-function escapeHtml(str) {
-  return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+function escapeJs(str) {
+  return String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;').replace(/\r?\n/g, ' ');
 }
 function timestampToSeconds(ts) {
   if (!ts || ts === '00:00') return 0;
@@ -755,7 +755,8 @@ function renderSongDetailView(songId) {
       <div class="sticky top-[125px] z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-3.5 py-2.5 flex items-center justify-between">
         <button onclick="navigateTo('songs')" class="text-xs font-bold theme-text hover:underline">&lt; 楽曲一覧へ戻る</button>
         <div class="flex items-center gap-2">
-          <button onclick="openQuickImageModal('song', '${song.song_id}')" class="px-2 py-1 rounded border border-slate-200 text-[10px] font-bold text-slate-600 hover:bg-slate-50">ジャケ写変更</button>
+          <button onclick="openQuickEditModal('song', '${escapeJs(song.song_id)}')" class="px-2 py-1 rounded border border-slate-200 text-[10px] font-bold text-slate-600 hover:bg-slate-50">編集</button>
+          <button onclick="openQuickImageModal('song', '${escapeJs(song.song_id)}')" class="px-2 py-1 rounded border border-slate-200 text-[10px] font-bold text-slate-600 hover:bg-slate-50">ジャケ写変更</button>
           <button onclick="toggleFav('songs', '${song.song_id}', event)" class="px-2.5 py-1 rounded border ${isFav ? 'border-rose-200 bg-rose-50 text-rose-600' : 'border-slate-200 text-slate-600'} text-xs font-bold">${isFav ? '登録済' : 'お気に入り'}</button>
         </div>
       </div>

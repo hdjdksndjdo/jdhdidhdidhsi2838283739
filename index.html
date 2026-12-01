@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>MUSIC ARCHIVE | 楽曲・ライブセトリ・記録データベース</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+  <style>
+    :root { --theme-color: #005BAC; }
+    body {
+      font-family: 'Inter', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #F4F6F9;
+      color: #0F172A;
+      -webkit-tap-highlight-color: transparent;
+      overflow-x: hidden;
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .portal-card {
+      background: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      border-radius: 12px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .portal-card:active { transform: scale(0.994); }
+    .theme-bg { background-color: var(--theme-color); }
+    .theme-text { color: var(--theme-color); }
+    .theme-border { border-color: var(--theme-color); }
+    .nav-tab-active {
+      color: var(--theme-color);
+      border-bottom: 3px solid var(--theme-color);
+      font-weight: 700;
+    }
+    .nav-tab-inactive {
+      color: #475569;
+      border-bottom: 3px solid transparent;
+      font-weight: 500;
+    }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes slideUp {
+      from { opacity: 0; transform: translateY(14px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .modal-backdrop { animation: fadeIn 0.18s ease-out forwards; }
+    .modal-panel { animation: slideUp 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- 初回読み込みローディング -->
+  <div id="loading-overlay" class="fixed inset-0 z-50 bg-white flex flex-col items-center justify-center p-6 text-center">
+    <div class="w-9 h-9 border-4 border-slate-200 border-t-[#005BAC] rounded-full animate-spin mb-3"></div>
+    <p class="text-xs font-bold text-slate-700 tracking-wide">データベースを読み込んでいます...</p>
+    <p class="text-[10px] text-slate-400 mt-1">裏側のGASサーバーと同期しています</p>
+  </div>
+
+  <!-- 共通スティッキーヘッダー -->
+  <header class="sticky top-0 z-40 bg-white border-b border-slate-200 shadow-sm">
+    <div class="max-w-2xl mx-auto">
+      <!-- 1段目：ブランド・再生切替・お気に入り・設定 -->
+      <div class="flex items-center justify-between px-3.5 h-12 border-b border-slate-100 gap-2">
+        <button onclick="navigateTo('home')" class="flex items-center gap-2 text-left focus:outline-none min-w-0">
+          <span id="header-brand-badge" class="inline-flex items-center justify-center w-7 h-7 rounded-md theme-bg text-white font-extrabold text-[11px] tracking-tighter flex-shrink-0">MA</span>
+          <div class="min-w-0">
+            <span id="header-brand-title" class="font-extrabold text-sm tracking-tight text-slate-900 block leading-none truncate">MUSIC ARCHIVE</span>
+            <span id="header-updated-at" class="text-[10px] text-slate-500 font-medium block mt-0.5 truncate">ARCHIVE DATABASE</span>
+          </div>
+        </button>
+
+        <div class="flex items-center gap-1.5 flex-shrink-0">
+          <button id="player-toggle-btn" onclick="togglePreferredPlayer()" class="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10px] font-bold text-slate-800 transition whitespace-nowrap" title="メイン再生アプリを切り替え">
+            <span id="player-toggle-dot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
+            <span id="player-toggle-label">Spotify</span>
+          </button>
+
+          <button onclick="navigateTo('favorites')" class="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-[10px] font-bold transition whitespace-nowrap">
+            <svg class="w-3.5 h-3.5 text-rose-500" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
+            </svg>
+            <span id="fav-badge-count" class="text-rose-600 font-extrabold">0</span>
+          </button>
+
+          <button onclick="openSettingsModal()" aria-label="設定と管理" class="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 2段目：マイアーティスト切り替えバー -->
+      <div id="artist-switcher-bar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar px-3 py-1.5 bg-slate-50/80 border-b border-slate-100"></div>
+
+      <!-- 3段目：グローバルナビゲーション -->
+      <nav id="global-nav" class="flex items-center overflow-x-auto no-scrollbar px-2 bg-white">
+        <button data-tab="home" onclick="navigateTo('home')" class="nav-btn nav-tab-active whitespace-nowrap px-3.5 py-2.5 text-xs transition">ホーム</button>
+        <button data-tab="songs" onclick="navigateTo('songs')" class="nav-btn nav-tab-inactive whitespace-nowrap px-3.5 py-2.5 text-xs transition">楽曲一覧</button>
+        <button data-tab="setlists" onclick="navigateTo('setlists')" class="nav-btn nav-tab-inactive whitespace-nowrap px-3.5 py-2.5 text-xs transition">セトリ一覧</button>
+        <button data-tab="awards" onclick="navigateTo('awards')" class="nav-btn nav-tab-inactive whitespace-nowrap px-3.5 py-2.5 text-xs transition">アワード＆TV</button>
+        <button id="nav-tab-youtube" data-tab="youtube" onclick="navigateTo('youtube')" class="nav-btn nav-tab-inactive whitespace-nowrap px-3.5 py-2.5 text-xs transition">YouTube動画</button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- メインコンテンツ -->
+  <main id="app-main" class="flex-1 max-w-2xl w-full mx-auto pb-16"></main>
+
+  <!-- 中央モーダル -->
+  <div id="center-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-3 sm:p-5 bg-slate-900/60 backdrop-blur-[2px] modal-backdrop" onclick="handleBackdropClick(event)">
+    <div id="center-modal-content" class="bg-white w-full max-w-lg max-h-[88vh] rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden modal-panel"></div>
+  </div>
+
+  <!-- トースト通知 -->
+  <div id="toast-box" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-opacity duration-200">
+    <div id="toast-text" class="bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-full shadow-lg whitespace-nowrap"></div>
+  </div>
+
+  <!-- フッター -->
+  <footer class="bg-white border-t border-slate-200 text-slate-500 text-[11px] py-6 px-4">
+    <div class="max-w-2xl mx-auto space-y-3">
+      <div class="flex flex-wrap gap-x-4 gap-y-1.5 font-semibold text-slate-700">
+        <button onclick="navigateTo('home')" class="hover:underline">ホーム</button>
+        <button onclick="navigateTo('songs')" class="hover:underline">楽曲一覧</button>
+        <button onclick="navigateTo('setlists')" class="hover:underline">セトリ一覧</button>
+        <button onclick="navigateTo('awards')" class="hover:underline">アワード＆TV</button>
+        <button onclick="openSettingsModal()" class="hover:underline">設定・管理</button>
+      </div>
+      <p class="leading-relaxed text-[10px] text-slate-400">
+        収録曲・ライブセトリ・YouTube動画・受賞記録はすべて共通の楽曲IDにより相互リンクされています。公式ジャケット画像はApple Music公開APIおよび設定URLより自動取得し、デバイス内へキャッシュされます。
+      </p>
+      <p class="text-[10px] text-slate-400 font-medium">MUSIC ARCHIVE DATABASE (SCHEMA v2.4)</p>
+    </div>
+  </footer>
+
+  <script src="data_yuuri.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

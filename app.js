@@ -1,7 +1,7 @@
 /**
  * MUSIC ARCHIVE - Frontend Application Logic (GitHub Pages + GAS API / Schema v2.4)
  */
-const GAS_API_URL = 'ここにGASのウェブアプリURL（https://script.google.com/macros/s/.../exec）を貼る';
+const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbwcbk3SyPdkARq5OhDIFOa83xJ_XxYM1fQwD1Cy-8kQ0I5___d0BUTlP0MGyqf0R1zJFg/exec';
 
 let DB = null;
 

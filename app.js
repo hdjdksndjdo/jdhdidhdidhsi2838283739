@@ -945,22 +945,29 @@ function renderSetlistsView() {
   if (!state.compareEventA && completed[0]) state.compareEventA = completed[0].event_id;
   if (!state.compareEventB && completed[1]) state.compareEventB = completed[1].event_id;
 
-  let body = '';
   if (state.setlistSubTab === 'events') {
     const filtered = getFilteredSetlistEvents();
+    const filterSongObj = state.setlistSongFilter ? DB.songs.find(s => s.song_id === state.setlistSongFilter) : null;
     body = `
       <section class="portal-card p-3.5 space-y-2.5">
         <input type="search" autocomplete="off" value="${escapeHtml(state.setlistVenueQuery)}" oninput="state.setlistVenueQuery=this.value; updateSetlistEventsPartial();" placeholder="会場・公演名・ゲストで検索" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm sm:text-xs focus:outline-none focus:bg-white">
         <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           ${['ALL', 'ワンマン', 'ツアー', 'フェス', '対バン', '海外', '開催予定'].map(t => `<button onclick="state.setlistTypeFilter='${t}'; renderApp();" class="px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border ${state.setlistTypeFilter === t ? 'theme-bg text-white theme-border' : 'bg-white text-slate-600 border-slate-200'}">${t === 'ALL' ? '全種別' : t}</button>`).join('')}
         </div>
+        ${state.setlistSongFilter ? `
+          <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-sky-50 border border-sky-200 text-[11px]">
+            <span class="font-bold theme-text truncate">曲で絞り込み中: ${escapeHtml(filterSongObj ? filterSongObj.title : state.setlistSongFilter)}</span>
+            <button onclick="state.setlistSongFilter=''; renderApp();" class="px-2 py-0.5 rounded bg-white border border-sky-300 theme-text font-bold flex-shrink-0">解除</button>
+          </div>
+        ` : ''}
         <div class="text-[11px] font-bold text-slate-600">該当公演: <span id="setlist-events-count" class="theme-text">${filtered.length}</span>件</div>
       </section>
       <section id="setlist-events-container" class="space-y-2">
         ${renderSetlistEventsItemsHtml(filtered)}
       </section>
     `;
-  } else if (state.setlistSubTab === 'prediction') {
+  }
+  else if (state.setlistSubTab === 'prediction') {
     const ranking = getScopedItems(DB.songs).map(s => ({ song: s, stats: getSongLiveStats(s.song_id) })).filter(x => x.stats.count > 0).sort((a, b) => b.stats.count - a.stats.count);
     body = `
       <section class="portal-card p-3.5 divide-y divide-slate-100">

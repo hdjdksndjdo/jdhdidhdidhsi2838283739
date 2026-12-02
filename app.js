@@ -222,6 +222,9 @@ function formatNumberJa(num) {
   if (num >= 10000) return Math.round(num / 10000).toLocaleString() + '万回';
   return Number(num).toLocaleString() + '回';
 }
+function escapeHtml(str) {
+  return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+}
 function escapeJs(str) {
   return String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;').replace(/\r?\n/g, ' ');
 }
@@ -942,9 +945,9 @@ function renderSetlistsView() {
   const lives = getScopedItems(DB.lives);
   if (lives.length === 0) return `<div class="pt-6 px-4"><div class="portal-card p-8 text-center text-xs text-slate-500">このアーティストのライブ・セトリデータはまだ登録されていません。</div></div>`;
   const completed = lives.filter(l => l.status === 'completed');
-  if (!state.compareEventA && completed[0]) state.compareEventA = completed[0].event_id;
   if (!state.compareEventB && completed[1]) state.compareEventB = completed[1].event_id;
 
+  let body = '';
   if (state.setlistSubTab === 'events') {
     const filtered = getFilteredSetlistEvents();
     const filterSongObj = state.setlistSongFilter ? DB.songs.find(s => s.song_id === state.setlistSongFilter) : null;

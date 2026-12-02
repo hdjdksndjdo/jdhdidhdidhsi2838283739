@@ -1819,7 +1819,7 @@ function openQuickEditModal(targetType, targetId) {
         <div><label class="text-[10px] font-bold text-slate-500">会場</label><input id="qe-venue" value="${escapeHtml(ev.venue || '')}" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
         <div><label class="text-[10px] font-bold text-slate-500">ゲスト</label><input id="qe-guest" value="${escapeHtml(ev.guest || '')}" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
         <div class="col-span-2">
-          <label class="text-[10px] font-bold text-slate-500 block">セットリスト（1行1曲：`曲名 | song_id | 備考` ※ID空欄でも曲名一致で自動補完）</label>
+          <label class="text-[10px] font-bold text-slate-500 block">セットリスト（1行1曲：「曲名 | song_id | 備考」 ※ID空欄でも曲名一致で自動補完）</label>
           <textarea id="qe-setlist" rows="8" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg font-mono text-[11px] bg-slate-50">${escapeHtml(setlistText)}</textarea>
         </div>
       </div>

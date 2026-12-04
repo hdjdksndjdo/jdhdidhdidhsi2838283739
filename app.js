@@ -40,7 +40,8 @@ const state = {
   adminPin: '',
   customLogoUrl: localStorage.getItem('ma_custom_logo_url') || '',
   myPredictions: JSON.parse(localStorage.getItem('ma_my_predictions_v1') || '[]'),
-  predictionMode: 'my' // 'my'（自分で予想） or 'rate'（採用率統計）
+  predictionMode: 'my', // ← ここにカンマを足す
+  showMyStatsInSongs: localStorage.getItem('ma_show_mystats_songs') !== 'false' // ← この1行を追加
 };
 
 const coverCache = JSON.parse(localStorage.getItem('ma_apple_cover_cache_v1') || '{}');
@@ -725,6 +726,7 @@ function renderSongsListView() {
           <button onclick="state.songFilterAward=!state.songFilterAward; renderApp();" class="px-2.5 py-1 rounded-full text-[11px] font-semibold border ${state.songFilterAward ? 'bg-amber-500 text-white border-amber-500' : 'bg-slate-50 text-slate-600 border-slate-200'}">記録・受賞あり</button>
           <button onclick="state.songFilterTieup=!state.songFilterTieup; renderApp();" class="px-2.5 py-1 rounded-full text-[11px] font-semibold border ${state.songFilterTieup ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-50 text-slate-600 border-slate-200'}">タイアップあり</button>
           <button onclick="state.songFilterTft=!state.songFilterTft; renderApp();" class="px-2.5 py-1 rounded-full text-[11px] font-semibold border ${state.songFilterTft ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-600 border-slate-200'}">THE FIRST TAKE</button>
+          <button onclick="state.showMyStatsInSongs=!state.showMyStatsInSongs; localStorage.setItem('ma_show_mystats_songs', state.showMyStatsInSongs); if(!state.showMyStatsInSongs && state.songSort==='my_plays_desc'){ state.songSort='release_desc'; } renderApp();" class="px-2.5 py-1 rounded-full text-[11px] font-semibold border ${state.showMyStatsInSongs ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-600 border-slate-200'}">🎧 自分の再生分析: ${state.showMyStatsInSongs ? 'ON' : 'OFF'}</button>
         </div>
         <div class="flex items-center justify-between pt-2 border-t border-slate-100">
           <span class="text-xs font-bold text-slate-700"><span id="songs-result-count" class="theme-text text-sm">${filtered.length}</span>件 表示</span>
@@ -734,7 +736,7 @@ function renderSongsListView() {
             <option value="spotify_desc" ${state.songSort === 'spotify_desc' ? 'selected' : ''}>Spotify再生数順</option>
             <option value="yt_desc" ${state.songSort === 'yt_desc' ? 'selected' : ''}>YouTube MV順</option>
             <option value="live_desc" ${state.songSort === 'live_desc' ? 'selected' : ''}>ライブ採用回数順</option>
-            <option value="my_plays_desc" ${state.songSort === 'my_plays_desc' ? 'selected' : ''}>自分の再生回数順</option>
+            ${state.showMyStatsInSongs ? `<option value="my_plays_desc" ${state.songSort === 'my_plays_desc' ? 'selected' : ''}>自分の再生回数順</option>` : ''}
           </select>
         </div>
       </section>

@@ -37,7 +37,10 @@ const state = {
     videos: JSON.parse(localStorage.getItem('ma_fav_videos') || '["w0aMENa7niY"]'),
     lives: JSON.parse(localStorage.getItem('ma_fav_lives') || '["2026-09-06-fujiq-d2"]')
   },
-  adminPin: ''
+  adminPin: '',
+  customLogoUrl: localStorage.getItem('ma_custom_logo_url') || '',
+  myPredictions: JSON.parse(localStorage.getItem('ma_my_predictions_v1') || '[]'),
+  predictionMode: 'my' // 'my'（自分で予想） or 'rate'（採用率統計）
 };
 
 const coverCache = JSON.parse(localStorage.getItem('ma_apple_cover_cache_v1') || '{}');
@@ -269,7 +272,13 @@ function updateHeaderUI() {
   const badge = document.getElementById('header-brand-badge');
   const title = document.getElementById('header-brand-title');
   const upd = document.getElementById('header-updated-at');
-  if (badge) badge.textContent = activeArt ? activeArt.short_name.slice(0, 2).toUpperCase() : 'ALL';
+  if (badge) {
+    if (state.customLogoUrl) {
+      badge.innerHTML = `<img src="${escapeHtml(state.customLogoUrl)}" class="w-full h-full object-cover rounded-md" onerror="this.remove();">`;
+    } else {
+      badge.textContent = activeArt ? activeArt.short_name.slice(0, 2).toUpperCase() : 'ALL';
+    }
+  }
   if (title) title.textContent = activeArt ? `${activeArt.name} ARCHIVE` : 'MUSIC ARCHIVE';
   if (upd) upd.textContent = `UPDATED ${DB.updated_at || ''}`;
 
@@ -308,11 +317,7 @@ function updateHeaderUI() {
   }
 
   const ytTab = document.getElementById('nav-tab-youtube');
-  const hasYtVideos = getScopedItems(DB.youtube_videos).length > 0;
-  if (ytTab) {
-    ytTab.style.display = hasYtVideos ? 'inline-block' : 'none';
-    if (!hasYtVideos && state.activeTab === 'youtube') state.activeTab = 'home';
-  }
+  if (ytTab) ytTab.style.display = 'inline-block';
 }
 
 function switchArtist(artistId) {
@@ -624,6 +629,7 @@ function getFilteredSongs() {
     if (state.songSort === 'spotify_desc') return (mb.spotify_streams || 0) - (ma.spotify_streams || 0);
     if (state.songSort === 'yt_desc') return (mb.yt_mv_views || 0) - (ma.yt_mv_views || 0);
     if (state.songSort === 'live_desc') return getSongLiveStats(b.song_id).count - getSongLiveStats(a.song_id).count;
+    if (state.songSort === 'my_plays_desc' && window.MyStats) return window.MyStats.getSongPlayCount(b.song_id) - window.MyStats.getSongPlayCount(a.song_id);
     return 0;
   });
 }
@@ -666,7 +672,10 @@ function renderSongsListItemsHtml(filtered) {
                   <span>Spotify: <strong class="text-slate-800">${formatNumberJa(m.spotify_streams)}</strong></span>
                   <span>YouTube: <strong class="text-slate-800">${formatNumberJa(m.yt_mv_views)}</strong></span>
                 </div>
-                ${liveStats.total > 0 ? `<span class="inline-block px-2 py-0.5 rounded bg-sky-50 theme-text text-[10px] font-bold">ライブ採用: ${liveStats.count}/${liveStats.total}公演 (${liveStats.rate}%)</span>` : ''}
+                <div class="flex flex-wrap items-center gap-1.5">
+                  ${liveStats.total > 0 ? `<span class="inline-block px-2 py-0.5 rounded bg-sky-50 theme-text text-[10px] font-bold">ライブ採用: ${liveStats.count}/${liveStats.total}公演 (${liveStats.rate}%)</span>` : ''}
+                  ${window.MyStats ? window.MyStats.renderSongBadgeHtml(song.song_id) : ''}
+                </div>
               </div>
             </div>
             <div class="flex items-center gap-2 mt-2 pt-2 border-t border-slate-100" onclick="event.stopPropagation()">
@@ -725,6 +734,7 @@ function renderSongsListView() {
             <option value="spotify_desc" ${state.songSort === 'spotify_desc' ? 'selected' : ''}>Spotify再生数順</option>
             <option value="yt_desc" ${state.songSort === 'yt_desc' ? 'selected' : ''}>YouTube MV順</option>
             <option value="live_desc" ${state.songSort === 'live_desc' ? 'selected' : ''}>ライブ採用回数順</option>
+            <option value="my_plays_desc" ${state.songSort === 'my_plays_desc' ? 'selected' : ''}>自分の再生回数順</option>
           </select>
         </div>
       </section>
@@ -799,6 +809,8 @@ function renderSongDetailView(songId) {
           <a href="${getSpotifyUrl(song)}" target="_blank" rel="noopener noreferrer" class="py-2.5 px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold text-center">Spotify で聴く</a>
           ${l.yt_tft ? `<a href="${l.yt_tft}" target="_blank" rel="noopener noreferrer" class="py-2.5 px-3 rounded-xl border-2 border-slate-900 text-slate-900 text-xs font-extrabold text-center">THE FIRST TAKE</a>` : `<button onclick="navigateTo('setlists', { setlistSongFilter: '${song.song_id}' })" class="py-2.5 px-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 text-xs font-bold">採用ライブ検索</button>`}
         </section>
+
+        ${window.MyStats ? window.MyStats.renderSongDetailCardHtml(song) : ''}
 
         <section class="space-y-2">
           <h2 class="text-sm font-bold text-slate-900">基本情報・獲得記録</h2>
@@ -945,6 +957,7 @@ function renderSetlistsView() {
   const lives = getScopedItems(DB.lives);
   if (lives.length === 0) return `<div class="pt-6 px-4"><div class="portal-card p-8 text-center text-xs text-slate-500">このアーティストのライブ・セトリデータはまだ登録されていません。</div></div>`;
   const completed = lives.filter(l => l.status === 'completed');
+  if (!state.compareEventA && completed[0]) state.compareEventA = completed[0].event_id;
   if (!state.compareEventB && completed[1]) state.compareEventB = completed[1].event_id;
 
   let body = '';
@@ -973,17 +986,23 @@ function renderSetlistsView() {
   else if (state.setlistSubTab === 'prediction') {
     const ranking = getScopedItems(DB.songs).map(s => ({ song: s, stats: getSongLiveStats(s.song_id) })).filter(x => x.stats.count > 0).sort((a, b) => b.stats.count - a.stats.count);
     body = `
-      <section class="portal-card p-3.5 divide-y divide-slate-100">
-        ${ranking.map((item, idx) => `
-          <div onclick="navigateTo('song_detail', { songId: '${item.song.song_id}' })" class="py-2.5 flex items-center gap-3 cursor-pointer">
-            <span class="w-6 text-center font-extrabold text-xs ${idx < 3 ? 'theme-text' : 'text-slate-400'}">${idx + 1}</span>
-            <div class="flex-1 min-w-0">
-              <div class="flex justify-between gap-2"><span class="text-xs font-bold truncate">${escapeHtml(item.song.title)}</span><span class="text-xs font-extrabold theme-text whitespace-nowrap">${item.stats.count}/${item.stats.total} (${item.stats.rate}%)</span></div>
-              <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1"><div class="h-full theme-bg" style="width:${item.stats.rate}%"></div></div>
+      <div class="flex items-center gap-1.5">
+        <button onclick="state.predictionMode='my'; renderApp();" class="flex-1 py-2 rounded-xl text-xs font-bold border transition ${state.predictionMode === 'my' ? 'theme-bg text-white theme-border' : 'bg-white text-slate-600 border-slate-200'}">マイ予想セトリ作成</button>
+        <button onclick="state.predictionMode='rate'; renderApp();" class="flex-1 py-2 rounded-xl text-xs font-bold border transition ${state.predictionMode === 'rate' ? 'theme-bg text-white theme-border' : 'bg-white text-slate-600 border-slate-200'}">過去ライブ採用率</button>
+      </div>
+      ${state.predictionMode === 'my' ? renderMyPredictionsSection() : `
+        <section class="portal-card p-3.5 divide-y divide-slate-100">
+          ${ranking.map((item, idx) => `
+            <div onclick="navigateTo('song_detail', { songId: '${item.song.song_id}' })" class="py-2.5 flex items-center gap-3 cursor-pointer">
+              <span class="w-6 text-center font-extrabold text-xs ${idx < 3 ? 'theme-text' : 'text-slate-400'}">${idx + 1}</span>
+              <div class="flex-1 min-w-0">
+                <div class="flex justify-between gap-2"><span class="text-xs font-bold truncate">${escapeHtml(item.song.title)}</span><span class="text-xs font-extrabold theme-text whitespace-nowrap">${item.stats.count}/${item.stats.total} (${item.stats.rate}%)</span></div>
+                <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1"><div class="h-full theme-bg" style="width:${item.stats.rate}%"></div></div>
+              </div>
             </div>
-          </div>
-        `).join('')}
-      </section>
+          `).join('') || '<div class="py-6 text-center text-xs text-slate-400">集計できる公演データがありません</div>'}
+        </section>
+      `}
     `;
   } else {
     const evA = completed.find(e => e.event_id === state.compareEventA) || completed[0];
@@ -1185,6 +1204,15 @@ function renderYoutubeVideosItemsHtml() {
     return true;
   }).sort((a, b) => state.ytSort === 'views_desc' ? (b.views || 0) - (a.views || 0) : (b.published_at || '').localeCompare(a.published_at || ''));
 
+  if (vids.length === 0) {
+    return `
+      <div class="portal-card p-6 text-center space-y-2.5">
+        <p class="text-xs font-bold text-slate-700">このアーティストのYouTube動画はまだ登録されていません</p>
+        <p class="text-[11px] text-slate-500 leading-relaxed">「MY STATS」タブで再生履歴を読み込むと、よく見ている動画が自動検出されワンタップでここへ登録できます。</p>
+        <button onclick="navigateTo('stats')" class="px-4 py-2 rounded-xl theme-bg text-white text-xs font-bold">MY STATSで動画を発掘する</button>
+      </div>
+    `;
+  }
   return vids.map(v => `
     <article class="portal-card p-3 space-y-2">
       <div class="flex gap-3">
@@ -1193,7 +1221,10 @@ function renderYoutubeVideosItemsHtml() {
           <span class="absolute bottom-1 right-1 px-1 rounded bg-black/80 text-white text-[9px] font-bold">${escapeHtml(v.duration || '')}</span>
         </a>
         <div class="flex-1 min-w-0">
-          <span class="px-1.5 rounded bg-sky-50 theme-text text-[9px] font-bold">${escapeHtml(v.category)}</span>
+          <div class="flex items-center justify-between gap-1">
+            <span class="px-1.5 rounded bg-sky-50 theme-text text-[9px] font-bold">${escapeHtml(v.category || '動画')}</span>
+            <button onclick="openQuickEditModal('youtube', '${escapeJs(v.video_id)}')" class="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10px] font-bold text-slate-600">編集・秒数</button>
+          </div>
           <a href="${v.url}" target="_blank" rel="noopener noreferrer" class="text-xs font-bold text-slate-900 line-clamp-2 mt-1 block">${escapeHtml(v.title)}</a>
           <div class="text-[10px] text-slate-500 mt-1">${formatNumberJa(v.views)}再生 ・ ${escapeHtml(v.published_at || '')}</div>
         </div>
@@ -1300,7 +1331,10 @@ function openSettingsModal() {
     </div>
     <div class="p-4 overflow-y-auto space-y-5 flex-1 text-xs">
       <section class="space-y-2">
-        <h3 class="font-bold text-slate-900 border-b border-slate-100 pb-1">表示するアーティスト（この端末に保存）</h3>
+        <div class="flex items-center justify-between border-b border-slate-100 pb-1">
+          <h3 class="font-bold text-slate-900">表示するアーティスト（この端末に保存）</h3>
+          <button onclick="openQuickAddArtistModal()" class="px-2.5 py-1 rounded-lg theme-bg text-white text-[10px] font-bold">＋ かんたん追加</button>
+        </div>
         <div class="space-y-1.5">
           ${DB.artists.map(a => {
             const checked = (state.visibleArtistIds || []).includes(a.artist_id);
@@ -1317,6 +1351,14 @@ function openSettingsModal() {
               </div>
             `;
           }).join('')}
+        </div>
+      </section>
+
+      <section class="space-y-2 pt-2 border-t border-slate-200">
+        <h3 class="font-bold text-slate-900">ヘッダーロゴ画像カスタマイズ（この端末）</h3>
+        <div class="flex gap-1.5">
+          <input id="custom-logo-input" type="url" value="${escapeHtml(state.customLogoUrl)}" placeholder="ロゴ画像URL（空欄で初期バッジに戻す）" class="flex-1 px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs">
+          <button onclick="saveCustomLogoUrl()" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold">適用</button>
         </div>
       </section>
 
@@ -1870,7 +1912,8 @@ function openQuickEditModal(targetType, targetId) {
   } else if (targetType === 'youtube') {
     const v = DB.youtube_videos.find(x => x.video_id === targetId);
     if (!v) { showToast('動画が見つかりません'); return; }
-    titleLabel = 'YouTube動画編集';
+    titleLabel = 'YouTube動画・秒数編集';
+    const songsText = (v.songs || []).map(s => `${s.title || ''} | ${s.song_id || ''} | ${s.timestamp || ''} | ${s.original_artist || ''}`).join('\n');
     formHtml = `
       <div class="space-y-2">
         <div><label class="text-[10px] font-bold text-slate-500">タイトル</label><input id="qe-title" value="${escapeHtml(v.title || '')}" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
@@ -1883,6 +1926,10 @@ function openQuickEditModal(targetType, targetId) {
         </div>
         <div><label class="text-[10px] font-bold text-slate-500">ゲスト</label><input id="qe-guest" value="${escapeHtml(v.guest || '')}" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
         <div><label class="text-[10px] font-bold text-slate-500">メモ</label><textarea id="qe-memo" rows="2" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs">${escapeHtml(v.memo || '')}</textarea></div>
+        <div>
+          <label class="text-[10px] font-bold text-slate-500 block">収録曲＆タイムスタンプ（1行1曲：「曲名 | song_id | 03:20 | 原曲者」）</label>
+          <textarea id="qe-yt-songs" rows="4" placeholder="ドライフラワー | dry_flower | 02:24 | 優里" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg font-mono text-[11px] bg-slate-50">${escapeHtml(songsText)}</textarea>
+        </div>
       </div>
     `;
   }
@@ -1992,6 +2039,16 @@ async function submitQuickEdit(targetType, origKey) {
       note: document.getElementById('qe-note').value.trim()
     };
   } else if (targetType === 'youtube') {
+    const songLines = (document.getElementById('qe-yt-songs').value || '').split('\n').map(x => x.trim()).filter(Boolean);
+    const ytSongs = songLines.map(line => {
+      const p = line.split('|').map(x => x.trim());
+      return {
+        title: p[0] || '',
+        song_id: p[1] || null,
+        timestamp: p[2] || null,
+        original_artist: p[3] || ''
+      };
+    });
     record = {
       title: document.getElementById('qe-title').value.trim(),
       url: document.getElementById('qe-url').value.trim(),
@@ -2000,7 +2057,8 @@ async function submitQuickEdit(targetType, origKey) {
       duration: document.getElementById('qe-dur').value.trim(),
       category: document.getElementById('qe-cat').value.trim(),
       guest: strOrNull('qe-guest'),
-      memo: document.getElementById('qe-memo').value.trim()
+      memo: document.getElementById('qe-memo').value.trim(),
+      songs: ytSongs
     };
   }
 
@@ -2045,6 +2103,11 @@ function copyWeeklyTaskPrompt() {
 
 【対象アーティストと既存 song_id 一覧】
 ${listText}
+${(() => {
+  const noTs = (DB.youtube_videos || []).filter(v => !(v.songs && v.songs.length > 0) || v.songs.some(s => !s.timestamp));
+  if (noTs.length === 0) return '';
+  return `\n【タイムスタンプ調査希望の登録済みYouTube動画（概要欄等から歌唱開始秒数が分かれば youtube_videos に含めて上書き）】\n` + noTs.slice(0, 15).map(v => `- ${v.video_id} | ${v.title} | ${v.url}`).join('\n');
+})()}
 
 【出力JSONテンプレート（キー名厳守・該当なしの配列は [] のまま）】
 {"schema_version":"2.4","mode":"patch_update","generated_at":"${today}","artist_updates":[{"artist_id":"id","image_yt_id":null,"image_url":null,"tagline":null}],"new_songs":[{"artist_id":"id","song_id":"id_new_song","parent_song_id":null,"version_type":"original","title":"新曲名","cover_url":null,"release_date":"YYYY-MM-DD","album":"配信限定","lyrics":"作詞","music":"作曲","arrangement":"編曲","tieup":[{"category":"アニメ","work_title":"作品名","role":"主題歌","year":2026}],"description":"80文字以内の解説","series":null,"records":[],"metrics":{"bb_streams_oku":null,"spotify_streams":null,"yt_mv_views":null,"yt_tft_views":null},"links":{"yt_mv":null,"yt_audio":null,"yt_tft":null,"yt_lives":[],"spotify":null,"ytm":null}}],"song_patches":[{"song_id":"既存song_id","album":null,"cover_url":null,"metrics":{"bb_streams_oku":null,"spotify_streams":null,"yt_mv_views":null,"yt_tft_views":null},"update_links":{"yt_mv":null,"yt_audio":null,"yt_tft":null,"spotify":null,"ytm":null},"add_yt_lives":[{"label":"ライブ映像タイトル","url":"https://..."}],"add_records":["新規達成記録"],"add_tieup":[{"category":"CM","work_title":"作品名","role":"CMソング","year":2026}]}],"lives":[{"artist_id":"id","event_id":"id-YYYY-MM-DD-name","date":"YYYY-MM-DD","title":"公演名","type":"ワンマン","venue":"会場","prefecture":"都道府県","guest":null,"status":"completed","video_links":[],"setlist":[{"no":1,"song_id":"既存または新曲song_id","name":"曲名","note":""}]}],"awards":[{"artist_id":"id","ym":"YYYY-MM","name":"賞・記録名","target":"対象曲名またはアーティスト全体","song_id":null}],"media_appearances":[{"artist_id":"id","date":"YYYY-MM-DD","media_type":"TV音楽番組","program":"番組名","songs":["曲名"],"song_ids":["song_id"],"note":""}],"youtube_videos":[],"add_timeline":[{"artist_id":"id","date":"YYYY-MM-DD","tag":"RELEASE","text":"見出し","target_type":"song","target_id":"song_id"}]}`;
@@ -2090,9 +2153,305 @@ function renderApp() {
     case 'setlists': main.innerHTML = renderSetlistsView(); break;
     case 'awards': main.innerHTML = renderAwardsView(); break;
     case 'youtube': main.innerHTML = renderYoutubeVideosView(); break;
+    case 'stats':
+      main.innerHTML = window.MyStats ? window.MyStats.renderView() : '<div class="p-6 text-center text-xs text-slate-500">stats.js が読み込まれていません。</div>';
+      if (window.MyStats) window.MyStats.afterRender();
+      break;
     case 'story_guide': main.innerHTML = renderStoryGuideView(); break;
     case 'favorites': main.innerHTML = renderFavoritesView(); break;
     default: main.innerHTML = renderHomeView();
+  }
+}
+
+/* ===== 追加機能：ロゴカスタマイズ / かんたんアーティスト作成 / マイライブ予想セトリ ===== */
+function saveCustomLogoUrl() {
+  const el = document.getElementById('custom-logo-input');
+  state.customLogoUrl = el ? el.value.trim() : '';
+  localStorage.setItem('ma_custom_logo_url', state.customLogoUrl);
+  updateHeaderUI();
+  showToast(state.customLogoUrl ? 'ロゴ画像を適用しました' : 'ロゴ画像を初期状態に戻しました');
+}
+
+function openQuickAddArtistModal() {
+  const content = document.getElementById('center-modal-content');
+  content.innerHTML = `
+    <div class="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
+      <h2 class="text-sm font-bold">かんたんアーティスト作成</h2>
+      <button onclick="openSettingsModal()" class="px-2.5 py-1 rounded bg-white/15 text-xs font-bold">戻る</button>
+    </div>
+    <div class="p-4 overflow-y-auto space-y-3 flex-1 text-xs">
+      <p class="text-[11px] text-slate-500 leading-relaxed">先にアーティスト枠だけ簡単に作成できます。後から一括JSON（init_artist）を同じ artist_id で取り込めば、楽曲やセトリが安全に合体上書きされます。</p>
+      <div><label class="text-[10px] font-bold text-slate-500">管理者PIN</label><input id="qa-pin" type="password" inputmode="numeric" value="${escapeHtml(state.adminPin)}" oninput="state.adminPin=this.value" placeholder="4桁PIN" class="w-full px-3 py-2 border border-slate-200 rounded-lg"></div>
+      <div><label class="text-[10px] font-bold text-slate-500">正式アーティスト名（必須）</label><input id="qa-name" oninput="checkQuickArtistSimilarity()" placeholder="例: ざらめ / CHIMERAZ" class="w-full px-3 py-2 border border-slate-200 rounded-lg"></div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="text-[10px] font-bold text-slate-500">artist_id（半角英数・必須）</label><input id="qa-id" oninput="checkQuickArtistSimilarity()" placeholder="例: zarame / chimeraz" class="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono"></div>
+        <div><label class="text-[10px] font-bold text-slate-500">短縮名</label><input id="qa-short" placeholder="例: ざらめ" class="w-full px-3 py-2 border border-slate-200 rounded-lg"></div>
+      </div>
+      <div id="qa-dup-warn" class="hidden p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-[11px] space-y-1"></div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="text-[10px] font-bold text-slate-500">テーマカラー</label><input id="qa-color" type="color" value="#005BAC" class="w-full h-9 border border-slate-200 rounded-lg p-1 bg-white"></div>
+        <div><label class="text-[10px] font-bold text-slate-500">画像URL（任意）</label><input id="qa-img" type="url" placeholder="https://..." class="w-full px-3 py-2 border border-slate-200 rounded-lg"></div>
+      </div>
+      <div><label class="text-[10px] font-bold text-slate-500">別名・英語・韓国語表記（カンマ区切り・分析名寄せ用）</label><input id="qa-aliases" placeholder="例: zarame, ざらめ, 자라메" class="w-full px-3 py-2 border border-slate-200 rounded-lg"></div>
+      <label class="flex items-center gap-2 text-[11px] text-slate-700"><input id="qa-overwrite" type="checkbox"> 同じ artist_id が既にある場合は上書き更新を許可する</label>
+      <button id="qa-submit-btn" onclick="submitQuickAddArtist()" class="w-full py-2.5 rounded-xl theme-bg text-white font-bold">Googleドライブへ作成する</button>
+    </div>
+  `;
+  showModal();
+}
+
+function checkQuickArtistSimilarity() {
+  const name = (document.getElementById('qa-name')?.value || '').trim().toLowerCase();
+  const id = (document.getElementById('qa-id')?.value || '').trim().toLowerCase();
+  const box = document.getElementById('qa-dup-warn');
+  if (!box) return;
+  const msgs = [];
+  const exactId = DB.artists.find(a => a.artist_id.toLowerCase() === id && id);
+  if (exactId) msgs.push(`⚠️ 既存 artist_id「${exactId.artist_id}（${exactId.name}）」と完全一致しています。`);
+  const similarName = DB.artists.find(a => name && (a.name.toLowerCase().includes(name) || name.includes(a.name.toLowerCase()) || a.short_name.toLowerCase() === name) && a.artist_id.toLowerCase() !== id);
+  if (similarName) msgs.push(`💡 名前が似ている既存アーティスト「${similarName.name}（ID: ${similarName.artist_id}）」があります。二重作成にならないか確認してください。`);
+  if (msgs.length > 0) { box.classList.remove('hidden'); box.innerHTML = msgs.map(m => `<div>${escapeHtml(m)}</div>`).join(''); }
+  else box.classList.add('hidden');
+}
+
+async function submitQuickAddArtist() {
+  const pin = document.getElementById('qa-pin').value.trim();
+  const name = document.getElementById('qa-name').value.trim();
+  const artist_id = document.getElementById('qa-id').value.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
+  const short_name = document.getElementById('qa-short').value.trim() || name;
+  const theme_color = document.getElementById('qa-color').value || '#005BAC';
+  const image_url = document.getElementById('qa-img').value.trim() || null;
+  const aliases = (document.getElementById('qa-aliases').value || '').split(',').map(x => x.trim()).filter(Boolean);
+  const allowOverwrite = document.getElementById('qa-overwrite').checked;
+  if (!pin || !name || !artist_id) { showToast('PIN・正式名・artist_idを入力してください'); return; }
+  const btn = document.getElementById('qa-submit-btn');
+  btn.disabled = true; btn.textContent = '作成中...';
+  try {
+    const res = await callGasPost({ action: 'createArtistQuick', pin, allowOverwrite, artist: { artist_id, name, short_name, theme_color, image_url, aliases } });
+    btn.disabled = false; btn.textContent = 'Googleドライブへ作成する';
+    if (res && res.ok) {
+      DB = res.data;
+      localStorage.setItem('ma_db_cache_v24', JSON.stringify(DB));
+      state.visibleArtistIds = Array.from(new Set([...(state.visibleArtistIds || []), artist_id]));
+      localStorage.setItem('ma_visible_artists', JSON.stringify(state.visibleArtistIds));
+      updateHeaderUI(); renderApp(); closeCenterModal();
+      showToast(`「${name}」を登録しました`);
+    } else showToast(res ? res.error : '作成エラー');
+  } catch (err) {
+    btn.disabled = false; btn.textContent = 'Googleドライブへ作成する';
+    showToast('通信エラー: ' + err.message);
+  }
+}
+
+/* ===== マイライブ予想セトリ作成＆答え合わせ ===== */
+function renderMyPredictionsSection() {
+  const scoped = state.myPredictions.filter(p => state.activeArtistId === 'ALL' || p.artist_id === state.activeArtistId);
+  return `
+    <section class="portal-card p-3.5 space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h2 class="text-xs font-bold text-slate-900">マイライブ予想セトリ（${scoped.length}件）</h2>
+          <p class="text-[10px] text-slate-500">予想セトリを作って本番後に的中率を採点できます</p>
+        </div>
+        <button onclick="openPredictionEditorModal(null)" class="px-3 py-1.5 rounded-xl theme-bg text-white text-[11px] font-bold flex-shrink-0">＋ 予想を作る</button>
+      </div>
+      <div class="flex items-center gap-2 text-[10px]">
+        <button onclick="syncPredictionsCloud('load')" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 font-bold text-slate-700">☁ ドライブから読込</button>
+        <button onclick="syncPredictionsCloud('save')" class="px-2.5 py-1 rounded-lg border border-sky-200 bg-sky-50 font-bold theme-text">☁ ドライブへ保存</button>
+      </div>
+      ${scoped.length === 0 ? `<div class="py-6 text-center text-xs text-slate-400">まだ予想セトリがありません。「＋ 予想を作る」から作成しましょう！</div>` : `
+        <div class="space-y-2.5">
+          ${scoped.map(p => `
+            <div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <span class="text-[10px] font-bold theme-text">${escapeHtml(getArtistName(p.artist_id) || p.artist_id)} ・ 全${(p.songs || []).length}曲</span>
+                  <h3 class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(p.title)}</h3>
+                </div>
+                <div class="flex items-center gap-1 flex-shrink-0">
+                  <button onclick="openPredictionCheckModal('${escapeJs(p.id)}')" class="px-2 py-1 rounded bg-emerald-600 text-white text-[10px] font-bold">答え合わせ</button>
+                  <button onclick="openPredictionEditorModal('${escapeJs(p.id)}')" class="px-2 py-1 rounded border border-slate-200 bg-white text-[10px] font-bold text-slate-700">編集</button>
+                  <button onclick="deleteMyPrediction('${escapeJs(p.id)}')" class="px-2 py-1 rounded border border-rose-200 bg-rose-50 text-[10px] font-bold text-rose-600">削除</button>
+                </div>
+              </div>
+              <div class="text-[11px] text-slate-700 space-y-0.5 max-h-36 overflow-y-auto bg-white p-2 rounded-lg border border-slate-100">
+                ${(p.songs || []).map((s, i) => `<div><span class="text-slate-400 font-bold">${i + 1}.</span> ${escapeHtml(s.name)} ${s.note ? `<span class="text-[10px] text-amber-700">(${escapeHtml(s.note)})</span>` : ''}</div>`).join('')}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `}
+    </section>
+  `;
+}
+
+let predDraft = { id: null, artist_id: '', title: '', songs: [] };
+function openPredictionEditorModal(predId) {
+  const existing = predId ? state.myPredictions.find(p => p.id === predId) : null;
+  const defArtist = state.activeArtistId !== 'ALL' ? state.activeArtistId : (DB.artists[0] ? DB.artists[0].artist_id : 'yuuri');
+  predDraft = existing ? JSON.parse(JSON.stringify(existing)) : { id: 'pred_' + Date.now(), artist_id: defArtist, title: '', songs: [] };
+  renderPredictionEditorModalContent();
+  showModal();
+}
+
+function renderPredictionEditorModalContent() {
+  const artSongs = DB.songs.filter(s => s.artist_id === predDraft.artist_id && (!s.version_type || s.version_type === 'original'));
+  const upcoming = DB.lives.filter(l => l.artist_id === predDraft.artist_id && l.status === 'upcoming');
+  const content = document.getElementById('center-modal-content');
+  content.innerHTML = `
+    <div class="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
+      <h2 class="text-sm font-bold">ライブ予想セトリ作成</h2>
+      <button onclick="closeCenterModal()" class="px-2.5 py-1 rounded bg-white/15 text-xs font-bold">閉じる</button>
+    </div>
+    <div class="p-4 overflow-y-auto space-y-3 flex-1 text-xs">
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-[10px] font-bold text-slate-500">アーティスト</label>
+          <select onchange="predDraft.artist_id=this.value; predDraft.songs=[]; renderPredictionEditorModalContent();" class="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white text-xs">
+            ${DB.artists.map(a => `<option value="${a.artist_id}" ${predDraft.artist_id === a.artist_id ? 'selected' : ''}>${escapeHtml(a.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="text-[10px] font-bold text-slate-500">開催予定から選ぶ（任意）</label>
+          <select onchange="if(this.value){predDraft.title=this.value; document.getElementById('pred-title-in').value=this.value;}" class="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white text-xs">
+            <option value="">自由入力</option>
+            ${upcoming.map(l => `<option value="${escapeHtml(l.title)}">${escapeHtml(l.date + ' ' + l.title)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div>
+        <label class="text-[10px] font-bold text-slate-500">予想タイトル（例：2026年 最後の単独公演 予想）</label>
+        <input id="pred-title-in" value="${escapeHtml(predDraft.title)}" oninput="predDraft.title=this.value" placeholder="公演名やテーマを入力" class="w-full px-3 py-2 border border-slate-200 rounded-lg">
+      </div>
+      <div class="space-y-1.5">
+        <label class="text-[10px] font-bold text-slate-500">曲を追加（タップで順番に追加）</label>
+        <div class="flex gap-1.5">
+          <select id="pred-song-add" class="flex-1 px-2 py-1.5 border border-slate-200 rounded-lg bg-white text-xs">
+            ${artSongs.map(s => `<option value="${s.song_id}">${escapeHtml(s.title)}</option>`).join('')}
+          </select>
+          <input id="pred-note-add" placeholder="備考(En等)" class="w-20 px-2 py-1.5 border border-slate-200 rounded-lg text-xs">
+          <button onclick="addSongToPredDraft()" class="px-3 py-1.5 rounded-lg theme-bg text-white font-bold">追加</button>
+        </div>
+      </div>
+      <div class="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-52 overflow-y-auto">
+        ${predDraft.songs.length === 0 ? '<div class="p-4 text-center text-slate-400">曲を追加してください</div>' : predDraft.songs.map((s, idx) => `
+          <div class="px-2.5 py-2 flex items-center justify-between gap-2 bg-white">
+            <span class="truncate"><strong class="text-slate-400 mr-1">${idx + 1}.</strong> ${escapeHtml(s.name)} ${s.note ? `<span class="text-[10px] text-amber-700">[${escapeHtml(s.note)}]</span>` : ''}</span>
+            <div class="flex items-center gap-1 flex-shrink-0">
+              <button onclick="movePredSong(${idx}, -1)" class="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-bold">↑</button>
+              <button onclick="movePredSong(${idx}, 1)" class="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-bold">↓</button>
+              <button onclick="predDraft.songs.splice(${idx},1); renderPredictionEditorModalContent();" class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 text-[10px] font-bold">×</button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+      <button onclick="savePredDraft()" class="w-full py-2.5 rounded-xl theme-bg text-white font-bold">予想セトリを保存する</button>
+    </div>
+  `;
+}
+
+function addSongToPredDraft() {
+  const sel = document.getElementById('pred-song-add');
+  const note = (document.getElementById('pred-note-add')?.value || '').trim();
+  const s = DB.songs.find(x => x.song_id === sel.value);
+  if (!s) return;
+  predDraft.songs.push({ song_id: s.song_id, name: s.title, note });
+  renderPredictionEditorModalContent();
+}
+function movePredSong(idx, dir) {
+  const to = idx + dir;
+  if (to < 0 || to >= predDraft.songs.length) return;
+  const tmp = predDraft.songs[idx];
+  predDraft.songs[idx] = predDraft.songs[to];
+  predDraft.songs[to] = tmp;
+  renderPredictionEditorModalContent();
+}
+function savePredDraft() {
+  if (!predDraft.title.trim()) { showToast('タイトルを入力してください'); return; }
+  const idx = state.myPredictions.findIndex(p => p.id === predDraft.id);
+  if (idx >= 0) state.myPredictions[idx] = predDraft; else state.myPredictions.unshift(predDraft);
+  localStorage.setItem('ma_my_predictions_v1', JSON.stringify(state.myPredictions));
+  closeCenterModal(); renderApp();
+  showToast('予想セトリを保存しました');
+}
+function deleteMyPrediction(id) {
+  if (!confirm('この予想セトリを削除しますか？')) return;
+  state.myPredictions = state.myPredictions.filter(p => p.id !== id);
+  localStorage.setItem('ma_my_predictions_v1', JSON.stringify(state.myPredictions));
+  renderApp(); showToast('削除しました');
+}
+function openPredictionCheckModal(predId) {
+  const pred = state.myPredictions.find(p => p.id === predId);
+  if (!pred) return;
+  const lives = DB.lives.filter(l => l.artist_id === pred.artist_id && l.status === 'completed' && (l.setlist || []).length > 0);
+  const content = document.getElementById('center-modal-content');
+  content.innerHTML = `
+    <div class="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
+      <h2 class="text-sm font-bold">本番セトリと答え合わせ</h2>
+      <button onclick="closeCenterModal()" class="px-2.5 py-1 rounded bg-white/15 text-xs font-bold">閉じる</button>
+    </div>
+    <div class="p-4 overflow-y-auto space-y-3 flex-1 text-xs">
+      <select id="pred-check-live" onchange="renderPredictionCheckResult('${escapeJs(predId)}')" class="w-full px-2.5 py-2 border border-slate-200 rounded-lg bg-slate-50 font-bold text-xs">
+        ${lives.map(l => `<option value="${l.event_id}">${l.date} ${escapeHtml(l.title)}</option>`).join('')}
+      </select>
+      <div id="pred-check-result"></div>
+    </div>
+  `;
+  showModal();
+  if (lives.length > 0) renderPredictionCheckResult(predId);
+  else document.getElementById('pred-check-result').innerHTML = '<p class="text-center text-slate-400 py-4">比較できる開催済み公演がありません。</p>';
+}
+function renderPredictionCheckResult(predId) {
+  const pred = state.myPredictions.find(p => p.id === predId);
+  const liveId = document.getElementById('pred-check-live').value;
+  const live = DB.lives.find(l => l.event_id === liveId);
+  const box = document.getElementById('pred-check-result');
+  if (!pred || !live || !box) return;
+  const actualMap = new Map();
+  (live.setlist || []).forEach(it => actualMap.set(it.song_id || it.name, it.no));
+  let hitCount = 0, exactOrderCount = 0;
+  const rows = (pred.songs || []).map((s, idx) => {
+    const k = s.song_id || s.name;
+    const actualNo = actualMap.get(k);
+    const hit = actualNo !== undefined;
+    const exact = hit && actualNo === (idx + 1);
+    if (hit) hitCount++;
+    if (exact) exactOrderCount++;
+    return `<div class="py-1.5 flex items-center justify-between gap-2 ${hit ? 'text-slate-900' : 'text-slate-400 line-through'}">
+      <span><strong>${idx + 1}.</strong> ${escapeHtml(s.name)}</span>
+      <span class="text-[10px] font-extrabold ${exact ? 'text-amber-600' : (hit ? 'text-emerald-600' : 'text-slate-400')}">${exact ? '🎯 曲順ピタリ!' : (hit ? `〇 的中(本番${actualNo}曲目)` : '✕ 外れ')}</span>
+    </div>`;
+  }).join('');
+  const rate = pred.songs.length ? Math.round((hitCount / pred.songs.length) * 100) : 0;
+  box.innerHTML = `
+    <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-center space-y-1 mb-3">
+      <div class="text-[11px] font-bold text-emerald-800">的中率</div>
+      <div class="text-2xl font-extrabold text-emerald-700">${rate}% <span class="text-xs">(${hitCount}/${pred.songs.length}曲的中)</span></div>
+      <div class="text-[11px] font-bold text-amber-700">曲順ピタリ賞: ${exactOrderCount}曲</div>
+    </div>
+    <div class="divide-y divide-slate-100 border border-slate-200 rounded-xl px-3 bg-white">${rows}</div>
+  `;
+}
+async function syncPredictionsCloud(mode) {
+  if (mode === 'load') {
+    try {
+      const res = await fetch(`${GAS_API_URL}?type=predictions`, { method: 'GET', redirect: 'follow' });
+      const json = await res.json();
+      if (json && json.ok && json.data && Array.isArray(json.data.items)) {
+        state.myPredictions = json.data.items;
+        localStorage.setItem('ma_my_predictions_v1', JSON.stringify(state.myPredictions));
+        renderApp(); showToast(`ドライブから${state.myPredictions.length}件読み込みました`);
+      }
+    } catch (e) { showToast('読み込みエラー: ' + e.message); }
+  } else {
+    const pin = state.adminPin || prompt('管理者PINを入力してください');
+    if (!pin) return;
+    state.adminPin = pin;
+    try {
+      const res = await callGasPost({ action: 'savePredictions', pin, items: state.myPredictions });
+      if (res && res.ok) showToast('予想セトリをGoogleドライブへ保存しました');
+      else showToast(res ? res.error : '保存エラー');
+    } catch (e) { showToast('通信エラー: ' + e.message); }
   }
 }
 

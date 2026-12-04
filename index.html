@@ -4,6 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>MUSIC ARCHIVE | 楽曲・ライブセトリ・記録データベース</title>
+  <link rel="icon" type="image/png" href="icon.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="icon.png">
+  <link rel="stylesheet" href="stats.css?v=1">
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -103,6 +106,7 @@
         <button data-tab="setlists" onclick="navigateTo('setlists')" class="nav-btn nav-tab-inactive whitespace-nowrap px-3.5 py-2.5 text-xs transition">セトリ一覧</button>
         <button data-tab="awards" onclick="navigateTo('awards')" class="nav-btn nav-tab-inactive whitespace-nowrap px-3.5 py-2.5 text-xs transition">アワード＆TV</button>
         <button id="nav-tab-youtube" data-tab="youtube" onclick="navigateTo('youtube')" class="nav-btn nav-tab-inactive whitespace-nowrap px-3.5 py-2.5 text-xs transition">YouTube動画</button>
+        <button id="nav-tab-stats" data-tab="stats" onclick="navigateTo('stats')" class="nav-btn nav-tab-inactive whitespace-nowrap px-3.5 py-2.5 text-xs transition">MY STATS</button>
       </nav>
     </div>
   </header>
@@ -137,7 +141,8 @@
     </div>
   </footer>
 
-  <script src="data_yuuri.js"></script>
-  <script src="app.js"></script>
+  <script src="data_yuuri.js?v=25"></script>
+  <script src="stats.js?v=1"></script>
+  <script src="app.js?v=25"></script>
 </body>
 </html>

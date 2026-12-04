@@ -1,0 +1,152 @@
+/* MY STATS 独立スタイルシート（既存デザインに一切影響しない完全スコープ） */
+#stats-root {
+  background: linear-gradient(180deg, #0b1120 0%, #0f172a 100%);
+  color: #e2e8f0;
+  min-height: calc(100vh - 130px);
+  padding: 14px 14px 48px;
+}
+
+#stats-root .st-card {
+  background: rgba(30, 41, 59, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 14px;
+  padding: 14px;
+  backdrop-filter: blur(8px);
+}
+
+#stats-root .st-card-subtle {
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  border-radius: 10px;
+  padding: 10px;
+}
+
+#stats-root .st-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #94a3b8;
+  text-transform: uppercase;
+}
+
+#stats-root .st-val {
+  font-size: 22px;
+  font-weight: 800;
+  color: #f8fafc;
+  letter-spacing: -0.02em;
+}
+
+#stats-root .st-accent { color: #38bdf8; }
+#stats-root .st-gold { color: #e2c07d; }
+
+#stats-root .st-pill {
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.55);
+  color: #cbd5e1;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+#stats-root .st-pill.active {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: #38bdf8;
+  color: #f0f9ff;
+}
+
+#stats-root .st-btn {
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(30, 41, 59, 0.85);
+  color: #e2e8f0;
+  transition: all 0.15s ease;
+}
+#stats-root .st-btn:active { transform: scale(0.98); }
+#stats-root .st-btn-primary {
+  background: #38bdf8;
+  border-color: #38bdf8;
+  color: #0b1120;
+}
+#stats-root .st-btn-gold {
+  background: rgba(226, 192, 125, 0.14);
+  border-color: rgba(226, 192, 125, 0.45);
+  color: #f3dba8;
+}
+#stats-root .st-btn-danger {
+  background: rgba(244, 63, 94, 0.12);
+  border-color: rgba(244, 63, 94, 0.35);
+  color: #fda4af;
+}
+
+#stats-root .st-input, #stats-root .st-select {
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: #f8fafc;
+  border-radius: 9px;
+  padding: 7px 10px;
+  font-size: 12px;
+  outline: none;
+}
+
+/* バージョン比率バー（落ち着いた上品な配色） */
+.st-ver-bar {
+  display: flex;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(148, 163, 184, 0.16);
+}
+.st-ver-mv { background: #38bdf8; }
+.st-ver-live { background: #e2c07d; }
+.st-ver-tft { background: #a78bfa; }
+.st-ver-cover { background: #34d399; }
+.st-ver-ytm { background: #fb7185; }
+.st-ver-spotify { background: #10b981; }
+.st-ver-other { background: #64748b; }
+
+/* 365日ヒートマップ */
+.st-heatmap-wrap {
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.st-heatmap-grid {
+  display: grid;
+  grid-template-rows: repeat(7, 10px);
+  grid-auto-flow: column;
+  gap: 3px;
+  width: max-content;
+}
+.st-hm-cell {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: rgba(148, 163, 184, 0.12);
+  cursor: pointer;
+}
+.st-hm-l1 { background: rgba(56, 189, 248, 0.28); }
+.st-hm-l2 { background: rgba(56, 189, 248, 0.52); }
+.st-hm-l3 { background: rgba(56, 189, 248, 0.78); }
+.st-hm-l4 { background: #e2c07d; }
+
+/* 楽曲詳細モーダルに差し込む「曲別カルテ」 */
+.stats-embed {
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 14px;
+  padding: 14px;
+  border: 1px solid rgba(56, 189, 248, 0.25);
+}
+.stats-embed .st-bar-col {
+  flex: 1;
+  background: rgba(56, 189, 248, 0.25);
+  border-radius: 2px 2px 0 0;
+  min-height: 2px;
+}
+.stats-embed .st-bar-col.peak {
+  background: #e2c07d;
+}

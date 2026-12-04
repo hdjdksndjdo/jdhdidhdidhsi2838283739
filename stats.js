@@ -263,7 +263,72 @@
     return { ts: d.getTime(), date: `${y}-${m}-${day}`, ym: `${y}-${m}`, year: String(y), hour: h, dow: w };
   }
 
-  /* ===== JSON ファイル解析（YouTube & Spotify 自動判別・高速処理） ===== */
+  /* ===== Google Takeout HTML（watch-history.html）高速パーサー ===== */
+  function decodeHtmlEntities(str) {
+    return String(str || '')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&nbsp;/g, ' ');
+  }
+
+  function parseHtmlTimeToIso(rawTime) {
+    const s = String(rawTime || '').trim();
+    const jp = s.match(/(\d{4})\/(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2}):(\d{2})(?:\s*(JST|UTC|GMT))?/i);
+    if (jp) {
+      const [, y, mo, d, h, mi, se, tz] = jp;
+      const offset = (tz && tz.toUpperCase() === 'UTC') ? 'Z' : '+09:00';
+      return `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}T${h.padStart(2, '0')}:${mi}:${se}${offset}`;
+    }
+    const cleaned = s.replace(/\s+JST$/i, ' GMT+0900');
+    const dt = new Date(cleaned);
+    if (!isNaN(dt.getTime())) return dt.toISOString();
+    return null;
+  }
+
+  function parseYoutubeHtmlToRecords(htmlText) {
+    const chunks = htmlText.split('class="outer-cell');
+    const records = [];
+    for (let i = 1; i < chunks.length; i++) {
+      const chunk = chunks[i];
+      if (chunk.includes('Google Ads') || chunk.includes('Google 広告')) continue;
+      const bodyMatch = chunk.match(/class="content-cell[^"]*mdl-typography--body-1">([\s\S]*?)<\/div>/);
+      if (!bodyMatch) continue;
+      const bodyHtml = bodyMatch[1];
+      if (bodyHtml.includes('/post/') || bodyHtml.includes('を表示しました')) continue;
+
+      const links = [];
+      const aRe = /<a\s+href="([^"]+)">([\s\S]*?)<\/a>/gi;
+      let m;
+      while ((m = aRe.exec(bodyHtml)) !== null) {
+        links.push({ url: decodeHtmlEntities(m[1]), text: decodeHtmlEntities(m[2].replace(/<[^>]+>/g, '')) });
+      }
+      if (links.length === 0) continue;
+      const vidLink = links[0];
+      if (!vidLink.url.includes('youtube.com/watch') && !vidLink.url.includes('youtu.be/')) continue;
+
+      const plain = decodeHtmlEntities(bodyHtml.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ''));
+      const lines = plain.split('\n').map(x => x.trim()).filter(Boolean);
+      let isoTime = null;
+      for (let j = lines.length - 1; j >= 0; j--) {
+        isoTime = parseHtmlTimeToIso(lines[j]);
+        if (isoTime) break;
+      }
+      if (!isoTime) continue;
+
+      records.push({
+        title: vidLink.text,
+        titleUrl: vidLink.url,
+        subtitles: links[1] ? [{ name: links[1].text }] : [],
+        time: isoTime
+      });
+    }
+    return records;
+  }
+
+  /* ===== JSON / HTML ファイル解析（YouTube & Spotify 自動判別・高速処理） ===== */
   async function handleFilesUpload(fileList) {
     if (!fileList || fileList.length === 0) return;
     st.isParsing = true;
@@ -286,8 +351,14 @@
       let rawArr = null;
       try {
         const text = await file.text();
-        rawArr = JSON.parse(text);
-        if (!Array.isArray(rawArr)) throw new Error('JSON配列形式ではありません');
+        const trimmed = text.trimStart();
+        if (file.name.toLowerCase().endsWith('.html') || file.name.toLowerCase().endsWith('.htm') || trimmed.startsWith('<')) {
+          rawArr = parseYoutubeHtmlToRecords(text);
+          if (rawArr.length === 0) throw new Error('HTML内からYouTube再生履歴が見つかりませんでした');
+        } else {
+          rawArr = JSON.parse(text);
+          if (!Array.isArray(rawArr)) throw new Error('JSON配列形式ではありません');
+        }
       } catch (err) {
         showToast(`${file.name} の読込失敗: ${err.message}`);
         continue;
@@ -921,11 +992,11 @@
             ${canRollback ? `<button onclick="MyStats.rollback()" class="st-btn st-btn-gold" title="1つ前に戻す">↩ 戻す</button>` : ''}
           </div>
 
-          <!-- JSON 読み込みエリア -->
+          <!-- JSON / HTML 読み込みエリア -->
           <label class="block border border-dashed border-slate-600 hover:border-sky-400 rounded-xl p-3 text-center cursor-pointer bg-slate-900/50 transition">
-            <input type="file" accept=".json" multiple class="hidden" onchange="MyStats.uploadFiles(this.files); this.value='';">
-            <div class="text-xs font-bold text-sky-300">${st.isParsing ? escapeHtml(st.parseProgressText) : '＋ YouTube / Spotify の履歴JSONを読み込む（複数選択可）'}</div>
-            <div class="text-[10px] text-slate-400 mt-0.5">watch-history.json / Streaming_History_Audio_*.json をブラウザ内で高速解析</div>
+            <input type="file" accept=".json,.html,.htm,application/json,text/html" multiple class="hidden" onchange="MyStats.uploadFiles(this.files); this.value='';">
+            <div class="text-xs font-bold text-sky-300">${st.isParsing ? escapeHtml(st.parseProgressText) : '＋ YouTube / Spotify の履歴ファイルを読み込む（複数可）'}</div>
+            <div class="text-[10px] text-slate-400 mt-0.5">watch-history.html / .json / Spotify JSON に自動対応</div>
           </label>
 
           <!-- プレビュー保存バー（見てから保存・対象アーティスト指定可能） -->

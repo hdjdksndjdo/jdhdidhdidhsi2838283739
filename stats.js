@@ -89,6 +89,11 @@
     storageMode: localStorage.getItem('ma_stats_storage_mode') || 'cache',
     subTab: 'overview', // 'overview' | 'songs' | 'videos' | 'compare' | 'tools'
     sourceFilter: 'all', // 'all' | 'youtube' | 'spotify'
+    periodType: 'total', // 'total' | 'year' | 'month'
+    periodYear: '',
+    periodMonth: '',
+    songSearchQuery: '',
+    songArtistSubFilter: 'ALL',
     activeProfileName: localStorage.getItem('ma_stats_active_profile') || '',
     localProfiles: {},
     cloudProfiles: {},
@@ -734,21 +739,37 @@
   }
 
   /* ===== 集計・高度アナリティクス計算 ===== */
-  function getFilteredEvents(profileData, overrideArtistIds = null) {
+  function getFilteredEvents(profileData, overrideArtistIds = null, ignorePeriod = false) {
     if (!profileData || !Array.isArray(profileData.events)) return [];
     const targetIds = overrideArtistIds !== null ? overrideArtistIds : st.selectedArtistIds;
     return profileData.events.filter(ev => {
       if (st.sourceFilter !== 'all' && ev.src !== st.sourceFilter) return false;
+      if (!ignorePeriod) {
+        if (st.periodType === 'year' && st.periodYear && ev.y !== st.periodYear) return false;
+        if (st.periodType === 'month' && st.periodMonth && ev.ym !== st.periodMonth) return false;
+      }
       if (st.freeMode || !targetIds) return true;
       if (targetIds.length === 0) return false;
       return (ev.aids || []).some(id => targetIds.includes(id));
     });
   }
 
-  function getSongTitleById(songId) {
+  function getSongObjById(songId) {
     const db = getDB();
-    const s = (db && db.songs) ? db.songs.find(x => x.song_id === songId) : null;
+    return (db && db.songs) ? db.songs.find(x => x.song_id === songId) : null;
+  }
+
+  function getSongTitleById(songId) {
+    const s = getSongObjById(songId);
     return s ? s.title : songId;
+  }
+
+  function renderMiniJacket(songId, sizeClass = 'w-11 h-11') {
+    const s = getSongObjById(songId);
+    if (s && typeof renderJacketHtml === 'function') {
+      return renderJacketHtml(s, sizeClass);
+    }
+    return `<div class="${sizeClass} rounded-lg bg-slate-200 flex items-center justify-center text-[9px] font-bold text-slate-500 flex-shrink-0">♪</div>`;
   }
 
   function computeAnalytics(events) {
@@ -765,10 +786,14 @@
     const urlStats = {};
     const nonSongVideos = {};
     const chimerazCounts = {};
+    let chimerazTotal = 0;
     let ytCount = 0, spCount = 0;
+    let firstRecordDate = null, lastRecordDate = null;
 
     events.forEach(ev => {
       if (ev.src === 'spotify') spCount++; else ytCount++;
+      if (!firstRecordDate || ev.d < firstRecordDate) firstRecordDate = ev.d;
+      if (!lastRecordDate || ev.d > lastRecordDate) lastRecordDate = ev.d;
       if (!dayMap[ev.d]) dayMap[ev.d] = [];
       dayMap[ev.d].push(ev);
       monthMap[ev.ym] = (monthMap[ev.ym] || 0) + 1;
@@ -776,6 +801,7 @@
       dowCounts[ev.w]++;
       matrix[ev.w][Math.floor(ev.h / 2)]++;
 
+      if ((ev.aids || []).includes('chimeraz')) chimerazTotal++;
       (ev.aids || []).forEach(aid => {
         if (aid === 'chimeraz') return;
         artistCounts[aid] = (artistCounts[aid] || 0) + 1;
@@ -800,7 +826,7 @@
             song_id: ev.sid, count: 0, yt: 0, sp: 0,
             versions: { mv: 0, live: 0, tft: 0, cover: 0, ytm: 0, spotify: 0, other: 0 },
             firstDate: ev.d, firstTitle: ev.t, lastDate: ev.d,
-            months: {}, hours: new Array(24).fill(0), urls: {}, dates: []
+            months: {}, dayCounts: {}, hours: new Array(24).fill(0), urls: {}, dates: []
           };
         }
         const ss = songStats[ev.sid];
@@ -810,6 +836,7 @@
         if (ev.d < ss.firstDate) { ss.firstDate = ev.d; ss.firstTitle = ev.t; }
         if (ev.d > ss.lastDate) ss.lastDate = ev.d;
         ss.months[ev.ym] = (ss.months[ev.ym] || 0) + 1;
+        ss.dayCounts[ev.d] = (ss.dayCounts[ev.d] || 0) + 1;
         ss.hours[ev.h]++;
         ss.dates.push(ev.d);
         if (ev.src === 'youtube' && ev.u) {
@@ -848,6 +875,27 @@
       }
     });
 
+    // 月別・全曲ランキング辞書（各曲が月間で何位だったかを算出するため）
+    const monthlySongCounts = {};
+    events.forEach(ev => {
+      if (!ev.sid) return;
+      if (!monthlySongCounts[ev.ym]) monthlySongCounts[ev.ym] = {};
+      monthlySongCounts[ev.ym][ev.sid] = (monthlySongCounts[ev.ym][ev.sid] || 0) + 1;
+    });
+    const monthlyRankLookup = {}; // { ym: { song_id: rank } }
+    const monthlySummaryList = Object.keys(monthMap).sort().reverse().map(ym => {
+      const sEntries = Object.entries(monthlySongCounts[ym] || {}).sort((a, b) => b[1] - a[1]);
+      monthlyRankLookup[ym] = {};
+      sEntries.forEach(([sid], idx) => { monthlyRankLookup[ym][sid] = idx + 1; });
+      const aEntries = Object.entries(artistMonthMap[ym] || {}).sort((a, b) => b[1] - a[1]);
+      return {
+        ym,
+        total: monthMap[ym] || 0,
+        topArtist: aEntries[0] ? { id: aEntries[0][0], name: getArtistName(aEntries[0][0]) || aEntries[0][0], count: aEntries[0][1] } : null,
+        topSongs: sEntries.slice(0, 3).map(([sid, cnt]) => ({ song_id: sid, title: getSongTitleById(sid), count: cnt }))
+      };
+    });
+
     Object.values(songStats).forEach(ss => {
       ss.maxConsecutive = consecutiveBest[ss.song_id] || { count: 1, date: ss.firstDate };
       const uniqDates = Array.from(new Set(ss.dates)).sort();
@@ -858,16 +906,25 @@
       }
       ss.maxBlankDays = maxGap;
       ss.revivalDate = revivalDate;
+
+      // 一番多く聴いた日
+      const peakDayEntry = Object.entries(ss.dayCounts).sort((a, b) => b[1] - a[1])[0];
+      ss.peakDay = peakDayEntry ? { date: peakDayEntry[0], count: peakDayEntry[1] } : { date: ss.firstDate, count: 1 };
+
+      // 最多バージョン
+      const topVerEntry = VERSION_META.map(v => ({ ...v, count: ss.versions[v.k] || 0 })).sort((a, b) => b.count - a.count)[0];
+      ss.topVersion = topVerEntry && topVerEntry.count > 0 ? topVerEntry : VERSION_META[6];
+
+      // 月間ごとの順位と回数
+      ss.monthlyRanks = Object.keys(ss.months).sort().reverse().map(ym => ({
+        ym,
+        count: ss.months[ym],
+        rank: (monthlyRankLookup[ym] && monthlyRankLookup[ym][ss.song_id]) || '-'
+      }));
     });
 
-    const monthlyMvp = {};
-    events.forEach(ev => {
-      if (!ev.sid) return;
-      if (!monthlyMvp[ev.ym]) monthlyMvp[ev.ym] = {};
-      monthlyMvp[ev.ym][ev.sid] = (monthlyMvp[ev.ym][ev.sid] || 0) + 1;
-    });
-    const mvpList = Object.keys(monthlyMvp).sort().reverse().map(ym => {
-      const top = Object.entries(monthlyMvp[ym]).sort((a, b) => b[1] - a[1])[0];
+    const mvpList = Object.keys(monthlySongCounts).sort().reverse().map(ym => {
+      const top = Object.entries(monthlySongCounts[ym]).sort((a, b) => b[1] - a[1])[0];
       return { ym, song_id: top[0], title: getSongTitleById(top[0]), count: top[1] };
     });
 
@@ -886,7 +943,8 @@
     const peakHour = hourCounts.indexOf(Math.max(...hourCounts));
 
     return {
-      totalPlays, ytCount, spCount,
+      totalPlays, ytCount, spCount, chimerazTotal,
+      firstRecordDate, lastRecordDate,
       totalDays: sortedDays.length,
       avgPerDay: sortedDays.length ? (totalPlays / sortedDays.length).toFixed(1) : '0.0',
       maxStreak, peakDay, dayMap, monthMap, hourCounts, dowCounts, matrix,
@@ -896,7 +954,8 @@
       repeatUrls: Object.values(urlStats).filter(x => x.count >= 3).sort((a, b) => b.count - a.count),
       allUrls: Object.values(urlStats).sort((a, b) => b.count - a.count),
       nonSongList: Object.values(nonSongVideos).sort((a, b) => b.count - a.count),
-      mvpList
+      mvpList,
+      monthlySummaryList
     };
   }
 
@@ -913,26 +972,36 @@
   }
 
   function renderSongBadgeHtml(songId) {
+    const appSt = getAppState();
+    if (appSt && appSt.showMyStatsInSongs === false) return '';
     const data = getActiveProfileData();
     if (!data) return '';
-    const count = getSongPlayCount(songId);
-    if (count === 0) return '';
+    const db = getDB();
+    const song = db && db.songs ? db.songs.find(s => s.song_id === songId) : null;
+    const targetId = (song && song.parent_song_id) ? song.parent_song_id : songId;
+    const matched = (data.events || []).filter(ev => ev.sid === targetId);
+    if (matched.length === 0) return '';
+    const verCounts = {};
+    matched.forEach(ev => { verCounts[ev.v] = (verCounts[ev.v] || 0) + 1; });
+    const topV = VERSION_META.map(v => ({ ...v, c: verCounts[v.k] || 0 })).sort((a, b) => b.c - a.c)[0];
     const label = st.previewData ? 'プレビュー' : (st.activeProfileName || 'あなた');
-    return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 text-white text-[10px] font-bold">🎧 ${escapeHtml(label)}: ${count}回</span>`;
+    return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 text-white text-[10px] font-bold">🎧 ${escapeHtml(label)}: ${matched.length}回${topV && topV.c > 0 ? ` (${topV.label}多)` : ''}</span>`;
   }
 
   function renderSongDetailCardHtml(song) {
     const data = getActiveProfileData();
     if (!data) return '';
     const targetId = song.parent_song_id || song.song_id;
-    const targetEvents = (data.events || []).filter(ev => ev.sid === targetId);
+    const allEvs = data.events || [];
+    const targetEvents = allEvs.filter(ev => ev.sid === targetId);
     if (targetEvents.length === 0) return '';
 
-    const an = computeAnalytics(targetEvents);
-    const ss = an.songStats[targetId];
+    // 全曲データから月別順位も正確に算出
+    const fullAn = computeAnalytics(allEvs);
+    const ss = fullAn.songStats[targetId];
     if (!ss) return '';
 
-    const artTotal = (data.events || []).filter(ev => (ev.aids || []).includes(song.artist_id)).length;
+    const artTotal = allEvs.filter(ev => (ev.aids || []).includes(song.artist_id)).length;
     const sharePct = artTotal > 0 ? ((ss.count / artTotal) * 100).toFixed(1) : '0.0';
     const daysAgo = Math.max(0, Math.floor((Date.now() - new Date(ss.lastDate + 'T00:00:00+09:00').getTime()) / 86400000));
     const peakH = ss.hours.indexOf(Math.max(...ss.hours));
@@ -956,9 +1025,12 @@
           </div>
         </div>
 
-        <!-- A-1: バージョン別内訳 -->
+        <!-- バージョン別内訳（最多バージョン強調） -->
         <div class="space-y-1.5">
-          <div class="text-[10px] font-bold text-slate-500">聴き分けバージョン内訳</div>
+          <div class="flex items-center justify-between text-[10px]">
+            <span class="font-bold text-slate-500">聴き分けバージョン内訳</span>
+            <span class="font-extrabold text-slate-800">最多: <span style="color:${ss.topVersion.color}">${ss.topVersion.label} (${ss.topVersion.count}回)</span></span>
+          </div>
           <div class="st-ver-bar">
             ${activeVers.map(v => `<div class="${v.cls}" style="width:${(ss.versions[v.k] / ss.count) * 100}%"></div>`).join('')}
           </div>
@@ -967,17 +1039,12 @@
           </div>
         </div>
 
-        <!-- A-2, A-3, A-8, A-9: コア記録 -->
+        <!-- コア記録（一番多く聴いた日・初聴き・最終再生・連続最高） -->
         <div class="grid grid-cols-2 gap-2 text-[11px]">
           <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
-            <div class="text-[9px] font-bold text-slate-500">初聴き記念日</div>
-            <div class="font-extrabold text-slate-900 mt-0.5">${ss.firstDate}</div>
-            <div class="text-[9px] text-slate-500 truncate mt-0.5">${escapeHtml(ss.firstTitle)}</div>
-          </div>
-          <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
-            <div class="text-[9px] font-bold text-slate-500">最終再生日</div>
-            <div class="font-extrabold text-slate-900 mt-0.5">${ss.lastDate}</div>
-            <div class="text-[9px] font-bold theme-text mt-0.5">${daysAgo === 0 ? '今日再生' : `${daysAgo}日前`}</div>
+            <div class="text-[9px] font-bold text-slate-500">一番多く聴いた日</div>
+            <div class="font-extrabold theme-text mt-0.5">${ss.peakDay.date}</div>
+            <div class="text-[9px] font-bold text-slate-700 mt-0.5">1日で ${ss.peakDay.count}回再生</div>
           </div>
           <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
             <div class="text-[9px] font-bold text-slate-500">同日連続リピート最高</div>
@@ -985,13 +1052,34 @@
             <div class="text-[9px] text-slate-500 mt-0.5">${ss.maxConsecutive.date}</div>
           </div>
           <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
-            <div class="text-[9px] font-bold text-slate-500">アーティスト内シェア / 再燃</div>
-            <div class="font-extrabold text-slate-900 mt-0.5">${sharePct}%</div>
-            <div class="text-[9px] text-slate-500 mt-0.5">${ss.maxBlankDays >= 30 ? `${ss.maxBlankDays}日ぶりに再燃` : '安定して継続再生'}</div>
+            <div class="text-[9px] font-bold text-slate-500">初聴き記念日</div>
+            <div class="font-extrabold text-slate-900 mt-0.5">${ss.firstDate}</div>
+            <div class="text-[9px] text-slate-500 truncate mt-0.5">${escapeHtml(ss.firstTitle)}</div>
+          </div>
+          <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+            <div class="text-[9px] font-bold text-slate-500">最終再生日 / シェア</div>
+            <div class="font-extrabold text-slate-900 mt-0.5">${ss.lastDate} <span class="text-[9px] theme-text">(${daysAgo === 0 ? '今日' : `${daysAgo}日前`})</span></div>
+            <div class="text-[9px] text-slate-500 mt-0.5">アーティスト内 ${sharePct}%${ss.maxBlankDays >= 30 ? ` ・ ${ss.maxBlankDays}日ぶり再燃` : ''}</div>
           </div>
         </div>
 
-        <!-- A-5: 魔の時間帯 & A-4: 月別トレンド -->
+        <!-- 月間ごとの順位＆再生回数履歴 -->
+        ${ss.monthlyRanks.length > 0 ? `
+          <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200 space-y-1.5">
+            <div class="text-[10px] font-bold text-slate-500">月間ごとの順位＆再生回数</div>
+            <div class="max-h-36 overflow-y-auto divide-y divide-slate-200 text-[11px]">
+              ${ss.monthlyRanks.map(mr => `
+                <div class="py-1 flex items-center justify-between gap-2">
+                  <span class="font-mono text-[10px] font-bold text-slate-500">${mr.ym}</span>
+                  <span class="px-2 py-0.2 rounded-full text-[10px] font-extrabold ${mr.rank === 1 ? 'bg-amber-100 text-amber-800' : (mr.rank <= 3 ? 'bg-sky-100 theme-text' : 'bg-white text-slate-600 border border-slate-200')}">月間 ${mr.rank}位</span>
+                  <span class="font-extrabold text-slate-900">${mr.count}回</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        <!-- 魔の時間帯 & 月別トレンド -->
         <div class="grid grid-cols-2 gap-2.5">
           <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
             <div class="flex justify-between text-[10px] mb-1.5"><span class="font-bold text-slate-500">魔の時間帯</span><span class="theme-text font-extrabold">${peakH}時台</span></div>
@@ -1009,11 +1097,11 @@
           </div>
         </div>
 
-        <!-- A-7: よく聴いている関連YouTube動画 -->
+        <!-- よく聴いている関連YouTube動画 -->
         ${topUrls.length > 0 ? `
           <div class="space-y-1.5 pt-2 border-t border-slate-100">
             <div class="text-[10px] font-bold text-slate-500">あなたがよく聴いている関連YouTube動画（URL別）</div>
-            ${topUrls.map((u, idx) => {
+            ${topUrls.map(u => {
               const vm = VERSION_META.find(x => x.k === u.ver) || VERSION_META[6];
               return `
                 <a href="${u.url}" target="_blank" rel="noopener noreferrer" class="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200">
@@ -1047,6 +1135,13 @@
       }
     }
 
+    // 期間選択用の年・月リストを抽出
+    const rawEventsAllPeriod = getFilteredEvents(data, null, true);
+    const availYears = Array.from(new Set(rawEventsAllPeriod.map(e => e.y))).sort().reverse();
+    const availMonths = Array.from(new Set(rawEventsAllPeriod.map(e => e.ym))).sort().reverse();
+    if (!st.periodYear && availYears[0]) st.periodYear = availYears[0];
+    if (!st.periodMonth && availMonths[0]) st.periodMonth = availMonths[0];
+
     const events = getFilteredEvents(data);
     const an = computeAnalytics(events);
     const canRollback = st.storageMode === 'cloud' && st.cloudHistory[st.activeProfileName] && st.cloudHistory[st.activeProfileName].length > 0;
@@ -1075,7 +1170,7 @@
             ${canRollback ? `<button type="button" onclick="MyStats.rollback()" class="st-btn" title="1つ前に戻す">↩ 戻す</button>` : ''}
           </div>
 
-          <!-- スマホ完全対応ファイル選択（accept制限なし・配列安全コピー） -->
+          <!-- スマホ完全対応ファイル選択 -->
           <label class="relative block border-2 border-dashed border-slate-300 hover:border-slate-500 rounded-xl p-3.5 text-center cursor-pointer bg-slate-50 transition">
             <input type="file" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;" onchange="const fs=Array.from(this.files||[]); this.value=''; if(fs.length) MyStats.uploadFiles(fs);">
             <div class="text-xs font-extrabold theme-text">${st.isParsing ? escapeHtml(st.parseProgressText) : '＋ YouTube / Spotify 履歴ファイルを読み込む'}</div>
@@ -1109,21 +1204,45 @@
             </div>
           ` : ''}
 
-          <!-- 解析対象フィルター（複数選択・フリー解析・ソース切替） -->
-          <div class="space-y-2 pt-2 border-t border-slate-100">
+          <!-- 解析対象フィルター（アーティスト複数選択＋期間選択＋ソース切替） -->
+          <div class="space-y-2.5 pt-2 border-t border-slate-100">
             <div class="flex items-center justify-between text-[10px]">
-              <span class="st-kicker">解析対象（複数選択で比較OK）</span>
+              <span class="st-kicker">① アーティスト絞り込み（複数選択可）</span>
               <button type="button" onclick="MyStats.toggleFreeMode()" class="px-2 py-0.5 rounded font-bold border ${st.freeMode ? 'bg-amber-50 border-amber-300 text-amber-800' : 'bg-slate-50 border-slate-200 text-slate-500'}">${st.freeMode ? '★ 全履歴フリー解析 ON' : '全履歴フリー解析 OFF'}</button>
             </div>
             ${!st.freeMode ? `
               <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                <button type="button" onclick="MyStats.selectAllArtists()" class="st-pill ${st.selectedArtistIds.length === allArtists.length ? 'active' : ''}">全員</button>
+                <button type="button" onclick="MyStats.selectAllArtists()" class="st-pill ${st.selectedArtistIds.length === allArtists.length ? 'active' : ''}">全体</button>
                 ${allArtists.map(a => `
                   <button type="button" onclick="MyStats.toggleArtistFilter('${a.artist_id}')" class="st-pill ${st.selectedArtistIds.includes(a.artist_id) ? 'active' : ''}">${escapeHtml(a.name)}</button>
                 `).join('')}
               </div>
             ` : ''}
-            <div class="flex items-center gap-1.5">
+
+            <!-- 期間選択（トータル / 年間 / 月間） -->
+            <div class="space-y-1.5 pt-1 border-t border-slate-100">
+              <div class="flex items-center justify-between text-[10px]">
+                <span class="st-kicker">② 集計期間</span>
+                ${an.firstRecordDate ? `<span class="text-[10px] font-semibold text-slate-500">記録: ${an.firstRecordDate} 〜 ${an.lastRecordDate}</span>` : ''}
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <button type="button" onclick="MyStats.setPeriodType('total')" class="st-pill ${st.periodType === 'total' ? 'active' : ''}">トータル</button>
+                <button type="button" onclick="MyStats.setPeriodType('year')" class="st-pill ${st.periodType === 'year' ? 'active' : ''}">年間</button>
+                <button type="button" onclick="MyStats.setPeriodType('month')" class="st-pill ${st.periodType === 'month' ? 'active' : ''}">月間</button>
+                ${st.periodType === 'year' && availYears.length > 0 ? `
+                  <select onchange="MyStats.setPeriodYear(this.value)" class="st-select py-1 text-[11px] font-bold bg-white">
+                    ${availYears.map(y => `<option value="${y}" ${st.periodYear === y ? 'selected' : ''}>${y}年</option>`).join('')}
+                  </select>
+                ` : ''}
+                ${st.periodType === 'month' && availMonths.length > 0 ? `
+                  <select onchange="MyStats.setPeriodMonth(this.value)" class="st-select py-1 text-[11px] font-bold bg-white">
+                    ${availMonths.map(ym => `<option value="${ym}" ${st.periodMonth === ym ? 'selected' : ''}>${ym}</option>`).join('')}
+                  </select>
+                ` : ''}
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 pt-1 border-t border-slate-100">
               ${[['all', 'YT + Spotify 合算'], ['youtube', 'YouTubeのみ'], ['spotify', 'Spotifyのみ']].map(([k, l]) => `
                 <button type="button" onclick="MyStats.setSourceFilter('${k}')" class="st-pill ${st.sourceFilter === k ? 'active' : ''}">${l}</button>
               `).join('')}
@@ -1133,15 +1252,15 @@
 
         <!-- サブタブ -->
         <div class="bg-white p-1 rounded-xl border border-slate-200 grid grid-cols-5 gap-1 text-[10px] sm:text-[11px] font-bold">
-          ${[['overview', '総合分析'], ['songs', '曲・アルバム'], ['videos', '動画・企画'], ['compare', '比較'], ['tools', '登録・辞書']].map(([k, l]) => `
+          ${[['overview', '総合分析'], ['songs', '曲・詳細'], ['videos', '動画・企画'], ['compare', '比較'], ['tools', '登録・辞書']].map(([k, l]) => `
             <button type="button" onclick="MyStats.setSubTab('${k}')" class="py-2 rounded-lg transition ${st.subTab === k ? 'theme-bg text-white' : 'text-slate-600 hover:bg-slate-50'}">${l}</button>
           `).join('')}
         </div>
 
         ${!data || events.length === 0 ? `
           <div class="st-card text-center py-10 space-y-2">
-            <div class="text-sm font-bold text-slate-800">表示できる解析データがありません</div>
-            <p class="text-[11px] text-slate-500 leading-relaxed">上のボックスから Google Takeout（watch-history.html / .json）や Spotify の履歴JSONを読み込んでください。</p>
+            <div class="text-sm font-bold text-slate-800">この条件に一致する解析データがありません</div>
+            <p class="text-[11px] text-slate-500 leading-relaxed">期間やアーティスト絞り込みを変更するか、上のボックスから履歴ファイルを読み込んでください。</p>
           </div>
         ` : renderSubTabBody(an, events, data)}
       </div>
@@ -1163,22 +1282,45 @@
     const maxMat = Math.max(1, ...an.matrix.flat());
     const dowLabels = ['日', '月', '火', '水', '木', '金', '土'];
 
-    // 過去365日ヒートマップ
-    const today = new Date();
-    const cells = [];
-    for (let i = 364; i >= 0; i--) {
-      const d = new Date(today.getTime() - i * 86400000);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      const cnt = (an.dayMap[key] || []).length;
-      const lvl = cnt === 0 ? '' : (cnt <= 2 ? 'st-hm-l1' : cnt <= 6 ? 'st-hm-l2' : cnt <= 14 ? 'st-hm-l3' : 'st-hm-l4');
-      const sel = st.selectedHeatmapDate === key ? 'selected' : '';
-      cells.push(`<div onclick="MyStats.selectHeatmapDate('${key}')" class="st-hm-cell ${lvl} ${sel}" title="${key}: ${cnt}回"></div>`);
+    // 期間に応じたカレンダーヒートマップ生成
+    let heatmapHtml = '';
+    if (st.periodType === 'month' && st.periodMonth) {
+      const [yy, mm] = st.periodMonth.split('-').map(Number);
+      const firstDow = new Date(yy, mm - 1, 1).getDay();
+      const daysInMonth = new Date(yy, mm, 0).getDate();
+      const mCells = [];
+      for (let b = 0; b < firstDow; b++) mCells.push('<div></div>');
+      for (let d = 1; d <= daysInMonth; d++) {
+        const key = `${yy}-${String(mm).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const cnt = (an.dayMap[key] || []).length;
+        const lvl = cnt === 0 ? 'bg-slate-100 text-slate-400' : (cnt <= 2 ? 'bg-sky-100 text-sky-900' : cnt <= 6 ? 'bg-sky-300 text-sky-950' : cnt <= 14 ? 'bg-sky-600 text-white' : 'bg-slate-900 text-white');
+        const sel = st.selectedHeatmapDate === key ? 'ring-2 ring-rose-500' : '';
+        mCells.push(`<button type="button" onclick="MyStats.selectHeatmapDate('${key}')" class="h-10 rounded-lg ${lvl} ${sel} flex flex-col items-center justify-center text-[10px] font-bold"><span>${d}</span><span class="text-[8px] opacity-80">${cnt > 0 ? cnt : ''}</span></button>`);
+      }
+      heatmapHtml = `
+        <div class="grid grid-cols-7 gap-1 text-center text-[9px] font-bold text-slate-400 mb-1">${dowLabels.map(l => `<div>${l}</div>`).join('')}</div>
+        <div class="grid grid-cols-7 gap-1">${mCells.join('')}</div>
+      `;
+    } else {
+      const endDate = st.periodType === 'year' && st.periodYear
+        ? new Date(Number(st.periodYear), 11, 31)
+        : (an.lastRecordDate ? new Date(an.lastRecordDate + 'T00:00:00') : new Date());
+      const cells = [];
+      for (let i = 364; i >= 0; i--) {
+        const d = new Date(endDate.getTime() - i * 86400000);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const cnt = (an.dayMap[key] || []).length;
+        const lvl = cnt === 0 ? '' : (cnt <= 2 ? 'st-hm-l1' : cnt <= 6 ? 'st-hm-l2' : cnt <= 14 ? 'st-hm-l3' : 'st-hm-l4');
+        const sel = st.selectedHeatmapDate === key ? 'selected' : '';
+        cells.push(`<div onclick="MyStats.selectHeatmapDate('${key}')" class="st-hm-cell ${lvl} ${sel}" title="${key}: ${cnt}回"></div>`);
+      }
+      heatmapHtml = `<div class="st-heatmap-wrap"><div class="st-heatmap-grid">${cells.join('')}</div></div>`;
     }
-    const dayDetailEvents = st.selectedHeatmapDate ? (an.dayMap[st.selectedHeatmapDate] || []) : [];
 
+    const dayDetailEvents = st.selectedHeatmapDate ? (an.dayMap[st.selectedHeatmapDate] || []) : [];
+    const topSong = an.songRanking[0] || null;
     const artEntries = Object.entries(an.artistCounts).sort((a, b) => b[1] - a[1]);
     const artSum = artEntries.reduce((s, x) => s + x[1], 0) || 1;
-    const ymKeys = Object.keys(an.artistMonthMap).sort().slice(-8);
     const cmEntries = Object.entries(an.chimerazCounts).sort((a, b) => b[1] - a[1]);
 
     return `
@@ -1191,8 +1333,8 @@
         </div>
         <div class="st-card">
           <div class="st-kicker">視聴日数 / 1日平均</div>
-          <div class="st-kpi-num mt-1">${an.totalDays}<span class="text-xs font-bold text-slate-400 ml-1">日</span></div>
-          <div class="text-[10px] text-slate-500 mt-1">平均 <strong>${an.avgPerDay}回</strong> / 日</div>
+          <div class="st-kpi-num mt-1">${an.avgPerDay}<span class="text-xs font-bold text-slate-400 ml-1">回/日</span></div>
+          <div class="text-[10px] text-slate-500 mt-1">視聴日数 <strong>${an.totalDays}日</strong></div>
         </div>
         <div class="st-card">
           <div class="st-kicker">最長連続ストリーク</div>
@@ -1200,37 +1342,54 @@
           <div class="text-[10px] text-slate-500 mt-1">毎日聴き続けた最高記録</div>
         </div>
         <div class="st-card">
-          <div class="st-kicker">1日最大再生記録</div>
+          <div class="st-kicker">1日最大再生回数</div>
           <div class="st-kpi-num mt-1">${an.peakDay.count}<span class="text-xs font-bold text-slate-400 ml-1">回</span></div>
           <div class="text-[10px] text-slate-500 mt-1 truncate">${an.peakDay.date} (${escapeHtml(an.peakDay.topTitle)})</div>
         </div>
       </section>
 
-      <!-- 365日カレンダーヒートマップ -->
+      <!-- 一番聴いた曲（ジャケット付きハイライト） -->
+      ${topSong ? `
+        <section onclick="navigateTo('song_detail',{songId:'${topSong.song_id}'})" class="st-card cursor-pointer hover:border-slate-400 flex items-center gap-3">
+          ${renderMiniJacket(topSong.song_id, 'w-14 h-14')}
+          <div class="min-w-0 flex-1">
+            <span class="st-kicker theme-text block">MOST PLAYED SONG</span>
+            <div class="text-sm font-extrabold text-slate-900 truncate mt-0.5">${escapeHtml(getSongTitleById(topSong.song_id))}</div>
+            <div class="text-[11px] text-slate-600 mt-0.5">
+              <strong class="theme-text">${topSong.count}回再生</strong> ・ 最多: ${topSong.topVersion.label} ・ 最多日: ${topSong.peakDay.date} (${topSong.peakDay.count}回)
+            </div>
+          </div>
+          <span class="text-xs font-bold theme-text flex-shrink-0">詳細 &gt;</span>
+        </section>
+      ` : ''}
+
+      <!-- 日付ごとの視聴カレンダー（タップで何を見たか詳細展開） -->
       <section class="st-card space-y-2.5">
         <div class="flex items-center justify-between">
           <div>
             <span class="st-kicker block">ACTIVITY CALENDAR</span>
-            <h2 class="st-title">365日 視聴カレンダー</h2>
+            <h2 class="st-title">日付ごとの視聴履歴（${st.periodType === 'month' ? st.periodMonth : (st.periodType === 'year' ? st.periodYear + '年' : '365日')}）</h2>
           </div>
-          <span class="text-[10px] text-slate-500">マスをタップで日別ログ表示</span>
+          <span class="text-[10px] text-slate-500">タップで詳細</span>
         </div>
-        <div class="st-heatmap-wrap"><div class="st-heatmap-grid">${cells.join('')}</div></div>
-        <div class="flex items-center justify-end gap-1.5 text-[9px] text-slate-400">
-          <span>少</span><span class="st-hm-cell inline-block"></span><span class="st-hm-cell st-hm-l1 inline-block"></span><span class="st-hm-cell st-hm-l2 inline-block"></span><span class="st-hm-cell st-hm-l3 inline-block"></span><span class="st-hm-cell st-hm-l4 inline-block"></span><span>多</span>
-        </div>
+        ${heatmapHtml}
         ${st.selectedHeatmapDate ? `
           <div class="st-subcard space-y-1.5">
             <div class="flex items-center justify-between text-[11px]">
-              <strong class="theme-text">${st.selectedHeatmapDate} の視聴ログ（${dayDetailEvents.length}件）</strong>
+              <strong class="theme-text">${st.selectedHeatmapDate} に見た履歴（${dayDetailEvents.length}件）</strong>
               <button type="button" onclick="MyStats.selectHeatmapDate(null)" class="text-[10px] font-bold text-slate-500">閉じる</button>
             </div>
-            <div class="max-h-48 overflow-y-auto divide-y divide-slate-200 text-[11px]">
+            <div class="max-h-52 overflow-y-auto divide-y divide-slate-200 text-[11px]">
               ${dayDetailEvents.length > 0 ? dayDetailEvents.map(ev => {
                 const vm = VERSION_META.find(x => x.k === ev.v) || VERSION_META[6];
                 return `
                   <div class="py-1.5 flex items-center justify-between gap-2">
-                    <span class="truncate text-slate-800"><span class="text-slate-400 font-mono mr-1.5">${String(ev.h).padStart(2, '0')}時</span>${escapeHtml(ev.sid ? getSongTitleById(ev.sid) : ev.t)}</span>
+                    <div class="min-w-0 flex-1">
+                      <span class="text-slate-400 font-mono mr-1.5">${String(ev.h).padStart(2, '0')}時</span>
+                      ${ev.u && ev.src === 'youtube'
+                        ? `<a href="${ev.u}" target="_blank" rel="noopener noreferrer" class="text-slate-800 font-semibold hover:underline truncate">${escapeHtml(ev.t)}</a>`
+                        : `<span class="text-slate-800 font-semibold truncate">${escapeHtml(ev.sid ? getSongTitleById(ev.sid) : ev.t)}</span>`}
+                    </div>
                     <span class="text-[9px] font-bold px-1.5 py-0.2 rounded text-white flex-shrink-0" style="background:${vm.color}">${vm.label}</span>
                   </div>
                 `;
@@ -1240,7 +1399,69 @@
         ` : ''}
       </section>
 
-      <!-- 24時間ライフサイクル & 曜日×時間帯ヒートマップ -->
+      <!-- 選択中アーティスト別合計 & CHIMERAZ全体合計 -->
+      <section class="st-card space-y-3">
+        <div>
+          <span class="st-kicker block">ARTIST TOTALS</span>
+          <h2 class="st-title">アーティスト別 再生回数合計</h2>
+        </div>
+        ${st.selectedArtistIds && st.selectedArtistIds.includes('chimeraz') && an.chimerazTotal > 0 ? `
+          <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-extrabold text-amber-900">CHIMERAZ ファミリー全体合計</span>
+              <span class="text-base font-extrabold text-amber-800">${an.chimerazTotal.toLocaleString()}回</span>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              ${cmEntries.map(([mid, cnt]) => {
+                const rule = CHIMERAZ_MEMBERS.find(r => r.id === mid);
+                return `<span class="px-2 py-0.5 rounded bg-white border border-amber-200 text-[10px] font-bold text-slate-800">${escapeHtml(rule ? rule.label : mid)} <span class="text-amber-700">${cnt}回</span></span>`;
+              }).join('')}
+            </div>
+          </div>
+        ` : ''}
+        ${artEntries.length > 0 ? `
+          <div class="space-y-2.5">
+            ${artEntries.map(([aid, cnt]) => {
+              const pct = Math.round((cnt / artSum) * 100);
+              return `
+                <div class="space-y-1">
+                  <div class="flex justify-between text-xs"><span class="font-bold text-slate-800">${escapeHtml(getArtistName(aid) || aid)}</span><span class="font-extrabold theme-text">${cnt.toLocaleString()}回 <span class="text-slate-400 font-semibold">(${pct}%)</span></span></div>
+                  <div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full theme-bg" style="width:${pct}%"></div></div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : ''}
+      </section>
+
+      <!-- 月ごとにどのアーティスト・どの曲をよく聴いたか -->
+      ${an.monthlySummaryList.length > 0 ? `
+        <section class="st-card space-y-2.5">
+          <div>
+            <span class="st-kicker block">MONTHLY BREAKDOWN</span>
+            <h2 class="st-title">月ごとの最多アーティスト & よく聴いた曲</h2>
+          </div>
+          <div class="divide-y divide-slate-100 max-h-72 overflow-y-auto text-[11px]">
+            ${an.monthlySummaryList.slice(0, 24).map(ms => `
+              <div class="py-2 space-y-1">
+                <div class="flex items-center justify-between">
+                  <span class="font-mono font-extrabold text-slate-800">${ms.ym} <span class="text-[10px] font-normal text-slate-400">(計${ms.total}回)</span></span>
+                  ${ms.topArtist ? `<span class="px-2 py-0.2 rounded-full bg-sky-50 theme-text text-[10px] font-bold">最多: ${escapeHtml(ms.topArtist.name)} (${ms.topArtist.count}回)</span>` : ''}
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                  ${ms.topSongs.map((ts, i) => `
+                    <button type="button" onclick="navigateTo('song_detail',{songId:'${ts.song_id}'})" class="px-2 py-0.5 rounded bg-slate-50 border border-slate-200 text-[10px] font-semibold text-slate-700 hover:bg-slate-100">
+                      ${i + 1}位 ${escapeHtml(ts.title)} <strong class="theme-text">${ts.count}</strong>
+                    </button>
+                  `).join('') || '<span class="text-[10px] text-slate-400">曲一致なし</span>'}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </section>
+      ` : ''}
+
+      <!-- 時間帯・曜日ライフサイクル -->
       <section class="st-card space-y-3">
         <div class="flex items-center justify-between">
           <div>
@@ -1257,8 +1478,6 @@
           `).join('')}
         </div>
         <div class="flex justify-between text-[9px] text-slate-400"><span>0時</span><span>6時</span><span>12時</span><span>18時</span><span>23時</span></div>
-
-        <!-- 曜日別バー -->
         <div class="grid grid-cols-7 gap-1.5 pt-3 border-t border-slate-100 text-center">
           ${an.dowCounts.map((c, i) => `
             <div class="space-y-1">
@@ -1268,8 +1487,6 @@
             </div>
           `).join('')}
         </div>
-
-        <!-- 曜日×時間帯 2次元マトリクス -->
         <div class="pt-3 border-t border-slate-100 space-y-1">
           <div class="text-[10px] font-bold text-slate-500 mb-1.5">曜日 × 時間帯 密度マップ（2時間刻み）</div>
           ${dowLabels.map((lbl, wi) => `
@@ -1285,65 +1502,34 @@
           <div class="flex justify-between text-[8px] text-slate-400 pl-5 pt-0.5"><span>0時</span><span>6時</span><span>12時</span><span>18時</span><span>22時</span></div>
         </div>
       </section>
-
-      <!-- 推しアーティスト比率 & 月別推移 -->
-      ${artEntries.length > 0 ? `
-        <section class="st-card space-y-3">
-          <div>
-            <span class="st-kicker block">ARTIST SHARE & TREND</span>
-            <h2 class="st-title">推しアーティスト比率 & 月別ハマり推移</h2>
-          </div>
-          <div class="space-y-2.5">
-            ${artEntries.map(([aid, cnt]) => {
-              const pct = Math.round((cnt / artSum) * 100);
-              return `
-                <div class="space-y-1">
-                  <div class="flex justify-between text-xs"><span class="font-bold text-slate-800">${escapeHtml(getArtistName(aid) || aid)}</span><span class="font-extrabold theme-text">${pct}% <span class="text-slate-400 font-semibold">(${cnt.toLocaleString()}回)</span></span></div>
-                  <div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full theme-bg" style="width:${pct}%"></div></div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-          ${ymKeys.length > 1 ? `
-            <div class="pt-3 border-t border-slate-100 space-y-1.5">
-              <div class="text-[10px] font-bold text-slate-500">月別アーティスト推移（直近${ymKeys.length}ヶ月）</div>
-              <div class="divide-y divide-slate-100 text-[11px]">
-                ${ymKeys.slice().reverse().map(ym => {
-                  const sorted = Object.entries(an.artistMonthMap[ym]).sort((a, b) => b[1] - a[1]);
-                  const summary = sorted.slice(0, 3).map(([aid, c]) => `${getArtistName(aid) || aid}: ${c}回`).join(' / ');
-                  return `<div class="py-1.5 flex justify-between gap-2"><span class="text-slate-400 font-mono font-bold text-[10px]">${ym}</span><span class="text-slate-700 font-semibold truncate">${escapeHtml(summary)}</span></div>`;
-                }).join('')}
-              </div>
-            </div>
-          ` : ''}
-        </section>
-      ` : ''}
-
-      <!-- CHIMERAZ ファミリーメンバー別内訳 -->
-      ${cmEntries.length > 0 ? `
-        <section class="st-card space-y-2.5">
-          <div>
-            <span class="st-kicker block">CHIMERAZ FAMILY</span>
-            <h2 class="st-title">CHIMERAZ ファミリー別視聴内訳</h2>
-          </div>
-          <div class="flex flex-wrap gap-1.5">
-            ${cmEntries.map(([mid, cnt]) => {
-              const rule = CHIMERAZ_MEMBERS.find(r => r.id === mid);
-              return `<span class="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-800">${escapeHtml(rule ? rule.label : mid)} <span class="theme-text ml-0.5">${cnt}回</span></span>`;
-            }).join('')}
-          </div>
-        </section>
-      ` : ''}
     `;
   }
 
-  /* ===== サブタブ②：曲ランキング（アコーディオンで即詳細カルテ展開）・アルバム・月間MVP ===== */
+  /* ===== サブタブ②：曲ランキング（ジャケット表示・検索＆アーティスト絞り込み・月別順位＆詳細展開） ===== */
   function renderSongsSubTab(an) {
     const db = getDB();
     const scopedSongs = (db && db.songs) ? db.songs.filter(s => (!s.version_type || s.version_type === 'original') && (st.freeMode || st.selectedArtistIds.includes(s.artist_id) || (st.selectedArtistIds.includes('chimeraz') && ['yuuri', 'zarame', 'maruri', 'kokoa'].includes(s.artist_id)))) : [];
     const playedIds = new Set(Object.keys(an.songStats));
     const unplayedSongs = scopedSongs.filter(s => !playedIds.has(s.song_id));
     const compRate = scopedSongs.length > 0 ? Math.round(((scopedSongs.length - unplayedSongs.length) / scopedSongs.length) * 100) : 0;
+
+    // ランキング内検索＆アーティスト絞り込み
+    const q = (st.songSearchQuery || '').trim().toLowerCase();
+    const rankArtists = Array.from(new Set(an.songRanking.map(ss => {
+      const so = getSongObjById(ss.song_id);
+      return so ? so.artist_id : null;
+    }).filter(Boolean)));
+
+    const filteredRanking = an.songRanking.filter(ss => {
+      const so = getSongObjById(ss.song_id);
+      if (st.songArtistSubFilter !== 'ALL' && (!so || so.artist_id !== st.songArtistSubFilter)) return false;
+      if (q) {
+        const title = (so ? so.title : ss.song_id).toLowerCase();
+        const art = so ? getArtistName(so.artist_id).toLowerCase() : '';
+        if (!title.includes(q) && !art.includes(q)) return false;
+      }
+      return true;
+    });
 
     const albumMap = {};
     scopedSongs.forEach(s => {
@@ -1358,47 +1544,73 @@
     const albumList = Object.values(albumMap).filter(a => a.plays > 0).sort((a, b) => b.plays - a.plays);
 
     return `
-      <!-- 合算楽曲ランキング TOP30（曲タップでその場で詳細バージョン＆URL展開） -->
+      <!-- 合算楽曲ランキング（ジャケット付き・検索＆絞り込み対応） -->
       <section class="st-card space-y-3">
         <div class="flex items-center justify-between">
           <div>
             <span class="st-kicker block">AGGREGATED TRACK RANKING</span>
-            <h2 class="st-title">合算楽曲ランキング TOP30</h2>
+            <h2 class="st-title">合算楽曲ランキング（${filteredRanking.length}曲）</h2>
           </div>
-          <span class="text-[10px] text-slate-500">タップで内訳展開</span>
+          <span class="text-[10px] text-slate-500">タップで詳細展開</span>
         </div>
+
+        <!-- 検索＆アーティスト別絞り込み -->
+        <div class="space-y-2">
+          <input type="search" value="${escapeHtml(st.songSearchQuery)}" onchange="MyStats.setSongSearch(this.value)" placeholder="曲名・アーティスト名で絞り込み（確定で検索）" class="st-input w-full text-xs bg-white">
+          ${rankArtists.length > 1 ? `
+            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              <button type="button" onclick="MyStats.setSongArtistSubFilter('ALL')" class="st-pill ${st.songArtistSubFilter === 'ALL' ? 'active' : ''}">全アーティスト</button>
+              ${rankArtists.map(aid => `<button type="button" onclick="MyStats.setSongArtistSubFilter('${aid}')" class="st-pill ${st.songArtistSubFilter === aid ? 'active' : ''}">${escapeHtml(getArtistName(aid) || aid)}</button>`).join('')}
+            </div>
+          ` : ''}
+        </div>
+
         <div class="flex flex-wrap gap-x-2.5 gap-y-1 text-[9px] text-slate-500 pb-1 border-b border-slate-100">
           ${VERSION_META.map(v => `<span><span class="st-dot" style="background:${v.color}"></span>${v.label}</span>`).join('')}
         </div>
+
         <div class="divide-y divide-slate-100">
-          ${an.songRanking.slice(0, 30).map((ss, idx) => {
+          ${filteredRanking.slice(0, 50).map((ss, idx) => {
             const isOpen = st.expandedSongId === ss.song_id;
             const activeVers = VERSION_META.filter(v => (ss.versions[v.k] || 0) > 0);
-            const topUrls = Object.values(ss.urls).sort((a, b) => b.count - a.count).slice(0, 3);
+            const topUrls = Object.values(ss.urls).sort((a, b) => b.count - a.count).slice(0, 4);
+            const so = getSongObjById(ss.song_id);
             return `
               <div class="py-2.5 space-y-1.5">
-                <div onclick="MyStats.toggleExpandSong('${ss.song_id}')" class="cursor-pointer space-y-1.5">
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="min-w-0 flex items-center gap-2">
-                      <span class="w-5 text-xs font-extrabold ${idx < 3 ? 'theme-text' : 'text-slate-400'}">${idx + 1}</span>
-                      <span class="text-xs font-bold text-slate-900 truncate">${escapeHtml(getSongTitleById(ss.song_id))}</span>
+                <div onclick="MyStats.toggleExpandSong('${ss.song_id}')" class="cursor-pointer flex items-center gap-2.5">
+                  <span class="w-5 text-center text-xs font-extrabold flex-shrink-0 ${idx < 3 ? 'theme-text' : 'text-slate-400'}">${idx + 1}</span>
+                  ${renderMiniJacket(ss.song_id, 'w-11 h-11')}
+                  <div class="min-w-0 flex-1 space-y-1">
+                    <div class="flex items-center justify-between gap-2">
+                      <div class="min-w-0">
+                        <div class="text-xs font-bold text-slate-900 truncate">${escapeHtml(getSongTitleById(ss.song_id))}</div>
+                        <div class="text-[10px] text-slate-400 truncate">${so ? escapeHtml(getArtistName(so.artist_id)) : ''} ・ 最多: ${ss.topVersion.label}</div>
+                      </div>
+                      <span class="text-xs font-extrabold theme-text flex-shrink-0">${ss.count}回 ${isOpen ? '▲' : '▼'}</span>
                     </div>
-                    <span class="text-xs font-extrabold theme-text flex-shrink-0">${ss.count}回 ${isOpen ? '▲' : '▼'}</span>
-                  </div>
-                  <div class="st-ver-bar">
-                    ${activeVers.map(v => `<div class="${v.cls}" style="width:${(ss.versions[v.k] / ss.count) * 100}%"></div>`).join('')}
+                    <div class="st-ver-bar">
+                      ${activeVers.map(v => `<div class="${v.cls}" style="width:${(ss.versions[v.k] / ss.count) * 100}%"></div>`).join('')}
+                    </div>
                   </div>
                 </div>
                 ${isOpen ? `
-                  <div class="st-subcard mt-2 space-y-2 text-[11px]">
+                  <div class="st-subcard mt-2 space-y-2.5 text-[11px]">
                     <div class="flex flex-wrap gap-x-2.5 gap-y-1 text-[10px]">
                       ${activeVers.map(v => `<span><span class="st-dot" style="background:${v.color}"></span>${v.label}: <strong>${ss.versions[v.k]}回</strong></span>`).join('')}
                     </div>
                     <div class="grid grid-cols-3 gap-1.5 text-center text-[10px]">
-                      <div class="bg-white rounded p-1.5 border border-slate-200"><span class="text-slate-400 block">初聴き</span><strong>${ss.firstDate}</strong></div>
-                      <div class="bg-white rounded p-1.5 border border-slate-200"><span class="text-slate-400 block">最終再生</span><strong>${ss.lastDate}</strong></div>
-                      <div class="bg-white rounded p-1.5 border border-slate-200"><span class="text-slate-400 block">連続最高</span><strong class="text-amber-600">${ss.maxConsecutive.count}回</strong></div>
+                      <div class="bg-white rounded-lg p-1.5 border border-slate-200"><span class="text-slate-400 block">一番聴いた日</span><strong class="theme-text">${ss.peakDay.date}</strong><span class="block text-[9px] text-slate-500">${ss.peakDay.count}回</span></div>
+                      <div class="bg-white rounded-lg p-1.5 border border-slate-200"><span class="text-slate-400 block">連続最高</span><strong class="text-amber-600">${ss.maxConsecutive.count}回連続</strong><span class="block text-[9px] text-slate-500">${ss.maxConsecutive.date}</span></div>
+                      <div class="bg-white rounded-lg p-1.5 border border-slate-200"><span class="text-slate-400 block">初聴き / 最終</span><strong>${ss.firstDate.slice(2)}</strong><span class="block text-[9px] text-slate-500">〜${ss.lastDate.slice(2)}</span></div>
                     </div>
+                    ${ss.monthlyRanks.length > 0 ? `
+                      <div class="bg-white rounded-lg p-2 border border-slate-200 space-y-1">
+                        <div class="text-[9px] font-bold text-slate-400">月間ごとの順位＆回数</div>
+                        <div class="flex flex-wrap gap-1.5">
+                          ${ss.monthlyRanks.slice(0, 12).map(mr => `<span class="px-2 py-0.5 rounded bg-slate-50 border border-slate-200 text-[10px] font-bold">${mr.ym}: <span class="theme-text">${mr.rank}位</span> (${mr.count}回)</span>`).join('')}
+                        </div>
+                      </div>
+                    ` : ''}
                     ${topUrls.length > 0 ? `
                       <div class="space-y-1">
                         ${topUrls.map(u => `<a href="${u.url}" target="_blank" rel="noopener noreferrer" class="flex justify-between gap-2 px-2 py-1 rounded bg-white border border-slate-200 text-[10px]"><span class="truncate text-slate-700">${escapeHtml(u.title)}</span><strong class="theme-text flex-shrink-0">${u.count}回 &gt;</strong></a>`).join('')}
@@ -1409,7 +1621,7 @@
                 ` : ''}
               </div>
             `;
-          }).join('') || '<div class="py-6 text-center text-xs text-slate-400">楽曲マスターに一致した再生履歴がありません</div>'}
+          }).join('') || '<div class="py-6 text-center text-xs text-slate-400">条件に一致する楽曲がありません</div>'}
         </div>
       </section>
 
@@ -1444,21 +1656,6 @@
             </div>
           </details>
         ` : ''}
-      </section>
-
-      <!-- 月間MVP曲カレンダー -->
-      <section class="st-card space-y-2">
-        <span class="st-kicker block">MONTHLY MVP</span>
-        <h2 class="st-title">月間MVP曲の変遷</h2>
-        <div class="divide-y divide-slate-100 max-h-60 overflow-y-auto text-xs">
-          ${an.mvpList.slice(0, 24).map(m => `
-            <div onclick="navigateTo('song_detail',{songId:'${m.song_id}'})" class="py-2 flex items-center justify-between gap-2 cursor-pointer hover:bg-slate-50">
-              <span class="font-mono text-[11px] font-bold text-slate-400">${m.ym}</span>
-              <span class="font-bold text-slate-800 truncate flex-1">${escapeHtml(m.title)}</span>
-              <span class="theme-text font-extrabold flex-shrink-0">${m.count}回</span>
-            </div>
-          `).join('')}
-        </div>
       </section>
     `;
   }
@@ -1715,6 +1912,11 @@
     rollback: rollbackCloudProfile,
     setSubTab: t => { st.subTab = t; refreshIfVisible(); },
     setSourceFilter: f => { st.sourceFilter = f; refreshIfVisible(); },
+    setPeriodType: pt => { st.periodType = pt; st.selectedHeatmapDate = null; refreshIfVisible(); },
+    setPeriodYear: y => { st.periodYear = y; st.selectedHeatmapDate = null; refreshIfVisible(); },
+    setPeriodMonth: ym => { st.periodMonth = ym; st.selectedHeatmapDate = null; refreshIfVisible(); },
+    setSongSearch: q => { st.songSearchQuery = q; refreshIfVisible(); },
+    setSongArtistSubFilter: aid => { st.songArtistSubFilter = aid; refreshIfVisible(); },
     toggleFreeMode: () => { st.freeMode = !st.freeMode; refreshIfVisible(); },
     selectAllArtists: () => { st.selectedArtistIds = getArtistMatchers().map(a => a.artist_id); refreshIfVisible(); },
     toggleArtistFilter: id => {

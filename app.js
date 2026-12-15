@@ -1383,8 +1383,19 @@ function openSettingsModal() {
         </div>
 
         <div class="pt-2 border-t border-slate-100 space-y-2">
-          <div class="font-bold text-slate-900">個別クイック編集（JSON不要で直接修正）</div>
+          <div class="font-bold text-slate-900">自分の文字で新規追加（JSON不要・自動リンク対応）</div>
           <div class="grid grid-cols-3 gap-1.5">
+            <button onclick="openManualAddModal('song')" class="py-2 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 theme-text font-bold text-[11px]">＋ 楽曲</button>
+            <button onclick="openManualAddModal('live')" class="py-2 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 theme-text font-bold text-[11px]">＋ ライブ</button>
+            <button onclick="openManualAddModal('timeline')" class="py-2 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 theme-text font-bold text-[11px]">＋ お知らせ</button>
+            <button onclick="openManualAddModal('award')" class="py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-[11px]">＋ アワード</button>
+            <button onclick="openManualAddModal('media')" class="py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-[11px]">＋ TV・CM</button>
+            <button onclick="openManualAddModal('youtube')" class="py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-[11px]">＋ YouTube</button>
+          </div>
+        </div>
+
+        <div class="pt-2 border-t border-slate-100 space-y-2">
+          <div class="font-bold text-slate-900">個別クイック編集（JSON不要で直接修正）</div>          <div class="grid grid-cols-3 gap-1.5">
             <select id="edit-type-select" onchange="populateEditTargets()" class="px-2 py-1.5 border border-slate-200 rounded-lg text-[11px] bg-white">
               <option value="song">楽曲</option>
               <option value="live">ライブ・セトリ</option>
@@ -1582,7 +1593,12 @@ function previewJsonUpdate() {
     return;
   }
 
-  const cleaned = rawInput.replace(/```json/gi, '').replace(/```/g, '').trim();
+  let cleaned = rawInput.replace(/```json/gi, '').replace(/```/g, '').trim();
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+  }
   let payload = null;
   try {
     payload = JSON.parse(cleaned);
@@ -2092,7 +2108,17 @@ function copyWeeklyTaskPrompt() {
       .filter(s => s.artist_id === a.artist_id)
       .map(s => `${s.song_id}:${s.title}`)
       .join(', ');
-    return `- ${a.name} (artist_id: "${a.artist_id}")\n  既存song_id一覧: ${artistSongs || 'なし'}`;
+    const upcomingLives = DB.lives
+      .filter(l => l.artist_id === a.artist_id && (l.status === 'upcoming' || !(l.setlist && l.setlist.length > 0)))
+      .map(l => `${l.event_id}(${l.date} ${l.title})`)
+      .join(', ');
+    const recentLives = DB.lives
+      .filter(l => l.artist_id === a.artist_id && l.status === 'completed')
+      .sort((x, y) => (y.date || '').localeCompare(x.date || ''))
+      .slice(0, 5)
+      .map(l => `${l.event_id}(${l.date})`)
+      .join(', ');
+    return `- ${a.name} (artist_id: "${a.artist_id}")\n  既存song_id一覧: ${artistSongs || 'なし'}\n  セトリ未登録・開催予定event_id（開催済なら必ずこのIDを使いstatusを"completed"へ更新）: ${upcomingLives || 'なし'}\n  直近の登録済ライブ（重複追加禁止）: ${recentLives || 'なし'}`;
   }).join('\n');
 
   const prompt = `あなたは音楽データベースの厳密なデータエンジニアです。
@@ -2101,10 +2127,11 @@ function copyWeeklyTaskPrompt() {
 【厳守ルール】
 - 前置き・解説・Markdownコードブロック外の文章は一切出力しない。
 - 未確認・変更なしの項目は推測せず必ず null にする。
-- 既存曲の更新（再生数・URL・タイアップ・記録追加）やセトリ・アワード紐づけには、下記の既存 song_id を厳密に使用する。
+- 既存曲の更新やセトリ・アワード紐づけには、下記の既存 song_id を厳密に使用し、既存曲を new_songs に別IDで二重登録しない。
+- 「セトリ未登録・開催予定event_id」の公演が開催された場合は、必ず記載の event_id を使って status:"completed" と setlist を出力する。
 - 文字列値の中に生改行を入れず、ダブルクォートは必ず \\" でエスケープする。
 
-【対象アーティストと既存 song_id 一覧】
+【対象アーティストと既存ID一覧】
 ${listText}
 ${(() => {
   const noTs = (DB.youtube_videos || []).filter(v => !(v.songs && v.songs.length > 0) || v.songs.some(s => !s.timestamp));
@@ -2159,6 +2186,10 @@ function renderApp() {
     case 'stats':
       main.innerHTML = window.MyStats ? window.MyStats.renderView() : '<div class="p-6 text-center text-xs text-slate-500">stats.js が読み込まれていません。</div>';
       if (window.MyStats) window.MyStats.afterRender();
+      break;
+    case 'quiz':
+      main.innerHTML = window.LyricsQuiz ? window.LyricsQuiz.renderView() : '<div class="p-6 text-center text-xs text-slate-500">quiz.js を追加すると「歌詞＆クイズ」が使えます。</div>';
+      if (window.LyricsQuiz && window.LyricsQuiz.afterRender) window.LyricsQuiz.afterRender();
       break;
     case 'story_guide': main.innerHTML = renderStoryGuideView(); break;
     case 'favorites': main.innerHTML = renderFavoritesView(); break;
@@ -2455,6 +2486,220 @@ async function syncPredictionsCloud(mode) {
       if (res && res.ok) showToast('予想セトリをGoogleドライブへ保存しました');
       else showToast(res ? res.error : '保存エラー');
     } catch (e) { showToast('通信エラー: ' + e.message); }
+  }
+}
+/* ===== 自分の文字で新規追加（曲・ライブ・お知らせ・アワード・TV・YouTube） ===== */
+function openManualAddModal(targetType) {
+  const defArtist = state.activeArtistId !== 'ALL' ? state.activeArtistId : (DB.artists[0] ? DB.artists[0].artist_id : '');
+  const today = new Date().toISOString().slice(0, 10);
+  const labels = { song: '楽曲を追加', live: 'ライブ・セトリを追加', timeline: 'お知らせを追加', award: 'アワード・記録を追加', media: 'TV・CM出演を追加', youtube: 'YouTube動画を追加' };
+  const artistSelect = `
+    <div>
+      <label class="text-[10px] font-bold text-slate-500">アーティスト</label>
+      <select id="ma-artist" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs bg-white">
+        ${DB.artists.map(a => `<option value="${a.artist_id}" ${defArtist === a.artist_id ? 'selected' : ''}>${escapeHtml(a.name)}</option>`).join('')}
+      </select>
+    </div>
+  `;
+
+  let bodyHtml = '';
+  if (targetType === 'song') {
+    bodyHtml = `
+      <div class="grid grid-cols-2 gap-2">
+        <div class="col-span-2"><label class="text-[10px] font-bold text-slate-500">曲名（必須）</label><input id="ma-title" placeholder="例: 新曲タイトル" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div><label class="text-[10px] font-bold text-slate-500">収録作品</label><input id="ma-album" value="配信限定" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div><label class="text-[10px] font-bold text-slate-500">リリース日</label><input id="ma-release" value="${today}" placeholder="YYYY-MM-DD" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div><label class="text-[10px] font-bold text-slate-500">種別</label>
+          <select id="ma-vtype" class="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-xs bg-white">
+            <option value="original">original（オリジナル）</option><option value="cover">cover</option><option value="orchestra">orchestra</option><option value="piano">piano</option><option value="collab">collab</option><option value="other">other</option>
+          </select>
+        </div>
+        <div><label class="text-[10px] font-bold text-slate-500">song_id（空欄で自動生成）</label><input id="ma-id" placeholder="半角英数(任意)" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs font-mono"></div>
+        <div class="col-span-2"><label class="text-[10px] font-bold text-slate-500">タイアップ（任意）</label><input id="ma-tieup" placeholder="例: ドラマ主題歌" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div class="col-span-2"><label class="text-[10px] font-bold text-slate-500">解説メモ（任意）</label><textarea id="ma-desc" rows="2" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></textarea></div>
+        <div class="col-span-2"><label class="text-[10px] font-bold text-slate-500">YouTube URL（MVまたは公式音源・任意）</label><input id="ma-yt" placeholder="https://www.youtube.com/watch?v=..." class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div class="col-span-2"><label class="text-[10px] font-bold text-slate-500">Spotify URL（任意）</label><input id="ma-sp" placeholder="https://open.spotify.com/track/..." class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+      </div>
+    `;
+  } else if (targetType === 'live') {
+    bodyHtml = `
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="text-[10px] font-bold text-slate-500">公演日（必須）</label><input id="ma-date" value="${today}" placeholder="YYYY-MM-DD" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div><label class="text-[10px] font-bold text-slate-500">状態</label>
+          <select id="ma-status" class="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-xs bg-white">
+            <option value="completed">開催済 (completed)</option><option value="upcoming">開催予定 (upcoming)</option>
+          </select>
+        </div>
+        <div class="col-span-2"><label class="text-[10px] font-bold text-slate-500">公演名（必須）</label><input id="ma-title" placeholder="例: 2027年アリーナツアー 横浜公演" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div><label class="text-[10px] font-bold text-slate-500">種別</label>
+          <select id="ma-type" class="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-xs bg-white">
+            <option value="ワンマン">ワンマン</option><option value="ツアー">ツアー</option><option value="フェス">フェス</option><option value="対バン">対バン</option><option value="海外">海外</option>
+          </select>
+        </div>
+        <div><label class="text-[10px] font-bold text-slate-500">都道府県・国</label><input id="ma-pref" placeholder="例: 神奈川県" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div><label class="text-[10px] font-bold text-slate-500">会場</label><input id="ma-venue" placeholder="例: Kアリーナ横浜" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div><label class="text-[10px] font-bold text-slate-500">ゲスト（任意）</label><input id="ma-guest" placeholder="なしなら空欄" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div class="col-span-2">
+          <label class="text-[10px] font-bold text-slate-500 block">セットリスト（1行1曲：曲名だけでOK！備考は「曲名 | アンコール」形式で入力・既存曲へ自動リンク）</label>
+          <textarea id="ma-setlist" rows="7" placeholder="サンダーボルト&#10;カーテンコール&#10;ドライフラワー | 弾き語り&#10;ベテルギウス | アンコール" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs bg-slate-50"></textarea>
+        </div>
+      </div>
+    `;
+  } else if (targetType === 'timeline') {
+    bodyHtml = `
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="text-[10px] font-bold text-slate-500">日付</label><input id="ma-date" value="${today}" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div><label class="text-[10px] font-bold text-slate-500">タグ</label>
+          <select id="ma-tag" class="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-xs bg-white">
+            <option value="LIVE">LIVE</option><option value="RELEASE">RELEASE</option><option value="RECORD">RECORD</option><option value="YOUTUBE">YOUTUBE</option><option value="INFO">INFO</option>
+          </select>
+        </div>
+        <div class="col-span-2"><label class="text-[10px] font-bold text-slate-500">お知らせ見出し（必須）</label><textarea id="ma-text" rows="3" placeholder="例: 2027年アリーナツアー開催決定！" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></textarea></div>
+      </div>
+    `;
+  } else if (targetType === 'award') {
+    bodyHtml = `
+      <div class="space-y-2">
+        <div><label class="text-[10px] font-bold text-slate-500">年月（YYYY-MM）</label><input id="ma-ym" value="${today.slice(0, 7)}" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div><label class="text-[10px] font-bold text-slate-500">賞・記録名（必須）</label><input id="ma-name" placeholder="例: Billboardストリーミング累計〇億回突破" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div><label class="text-[10px] font-bold text-slate-500">対象曲名または「アーティスト全体」（曲名一致で自動リンク）</label><input id="ma-target" placeholder="例: ベテルギウス" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+      </div>
+    `;
+  } else if (targetType === 'media') {
+    bodyHtml = `
+      <div class="space-y-2">
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="text-[10px] font-bold text-slate-500">放送日</label><input id="ma-date" value="${today}" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+          <div><label class="text-[10px] font-bold text-slate-500">種別</label><input id="ma-mtype" value="TV音楽番組" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        </div>
+        <div><label class="text-[10px] font-bold text-slate-500">番組・CM名（必須）</label><input id="ma-program" placeholder="例: CDTVライブ!ライブ!" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div><label class="text-[10px] font-bold text-slate-500">披露曲（カンマ区切り・既存曲へ自動リンク）</label><input id="ma-songs" placeholder="例: カーテンコール, ビリミリオン" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div><label class="text-[10px] font-bold text-slate-500">備考（任意）</label><input id="ma-note" placeholder="例: フルサイズ生披露" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+      </div>
+    `;
+  } else if (targetType === 'youtube') {
+    bodyHtml = `
+      <div class="space-y-2">
+        <div><label class="text-[10px] font-bold text-slate-500">YouTube URL（必須・ID自動抽出）</label><input id="ma-url" placeholder="https://www.youtube.com/watch?v=..." class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div><label class="text-[10px] font-bold text-slate-500">動画タイトル（必須）</label><input id="ma-title" placeholder="動画タイトルを入力" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="text-[10px] font-bold text-slate-500">カテゴリ</label><input id="ma-cat" value="コラボ歌唱" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+          <div><label class="text-[10px] font-bold text-slate-500">公開日</label><input id="ma-pub" value="${today}" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        </div>
+        <div><label class="text-[10px] font-bold text-slate-500">ゲスト（任意）</label><input id="ma-guest" placeholder="例: 川崎鷹也" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs"></div>
+        <div><label class="text-[10px] font-bold text-slate-500">収録曲（1行1曲：「曲名 | 開始秒数」 既存曲へ自動リンク）</label><textarea id="ma-yt-songs" rows="3" placeholder="ベテルギウス | 00:00&#10;ドライフラワー | 04:15" class="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs bg-slate-50"></textarea></div>
+      </div>
+    `;
+  }
+
+  const content = document.getElementById('center-modal-content');
+  content.innerHTML = `
+    <div class="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
+      <h2 class="text-sm font-bold">${labels[targetType] || '新規追加'}</h2>
+      <button onclick="openSettingsModal()" class="px-2.5 py-1 rounded bg-white/15 text-xs font-bold">戻る</button>
+    </div>
+    <div class="p-4 overflow-y-auto space-y-3 flex-1 text-xs">
+      <div>
+        <label class="text-[10px] font-bold text-slate-500 block mb-1">管理者PIN</label>
+        <input id="ma-pin" type="password" inputmode="numeric" value="${escapeHtml(state.adminPin)}" oninput="state.adminPin=this.value" placeholder="4桁PINを入力" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm sm:text-xs">
+      </div>
+      ${artistSelect}
+      ${bodyHtml}
+      <button id="ma-save-btn" onclick="submitManualAdd('${targetType}')" class="w-full py-2.5 rounded-xl theme-bg text-white font-bold">Googleドライブへ追加する</button>
+    </div>
+  `;
+  showModal();
+}
+
+async function submitManualAdd(targetType) {
+  const pin = document.getElementById('ma-pin').value.trim();
+  const artist_id = document.getElementById('ma-artist').value;
+  if (!pin) { showToast('PINを入力してください'); return; }
+  const val = id => (document.getElementById(id)?.value || '').trim();
+  let record = { artist_id };
+
+  if (targetType === 'song') {
+    const title = val('ma-title');
+    if (!title) { showToast('曲名を入力してください'); return; }
+    const ytUrl = val('ma-yt') || null;
+    record = {
+      artist_id,
+      song_id: val('ma-id').toLowerCase().replace(/[^a-z0-9_]/g, '_') || null,
+      parent_song_id: null,
+      version_type: val('ma-vtype') || 'original',
+      title,
+      cover_url: null,
+      release_date: val('ma-release') || null,
+      album: val('ma-album') || '配信限定',
+      lyrics: getArtistName(artist_id),
+      music: getArtistName(artist_id),
+      arrangement: '',
+      tieup: val('ma-tieup') || null,
+      description: val('ma-desc'),
+      series: null,
+      records: [],
+      metrics: { bb_streams_oku: null, spotify_streams: null, yt_mv_views: null, yt_tft_views: null },
+      links: { yt_mv: ytUrl, yt_audio: null, yt_tft: null, yt_lives: [], spotify: val('ma-sp') || null, ytm: null }
+    };
+  } else if (targetType === 'live') {
+    const title = val('ma-title'), date = val('ma-date');
+    if (!title || !date) { showToast('公演日と公演名を入力してください'); return; }
+    const setlist = val('ma-setlist').split('\n').map(x => x.trim()).filter(Boolean).map((line, i) => {
+      const p = line.split('|').map(s => s.trim());
+      return { no: i + 1, song_id: null, name: p[0], note: p[1] || '' };
+    });
+    record = {
+      artist_id,
+      event_id: null,
+      date, title,
+      type: val('ma-type') || 'ワンマン',
+      venue: val('ma-venue'),
+      prefecture: val('ma-pref'),
+      guest: val('ma-guest') || null,
+      status: val('ma-status') || 'completed',
+      video_links: [],
+      setlist
+    };
+  } else if (targetType === 'timeline') {
+    const text = val('ma-text');
+    if (!text) { showToast('見出しを入力してください'); return; }
+    record = { artist_id, date: val('ma-date'), tag: val('ma-tag') || 'INFO', text, target_type: '', target_id: '' };
+  } else if (targetType === 'award') {
+    const name = val('ma-name');
+    if (!name) { showToast('賞・記録名を入力してください'); return; }
+    record = { artist_id, ym: val('ma-ym'), name, target: val('ma-target') || 'アーティスト全体', song_id: null };
+  } else if (targetType === 'media') {
+    const program = val('ma-program');
+    if (!program) { showToast('番組名を入力してください'); return; }
+    const songs = val('ma-songs').split(',').map(x => x.trim()).filter(Boolean);
+    record = { artist_id, date: val('ma-date'), media_type: val('ma-mtype') || 'TV音楽番組', program, songs, song_ids: songs.map(() => null), note: val('ma-note') };
+  } else if (targetType === 'youtube') {
+    const url = val('ma-url'), title = val('ma-title');
+    const vid = extractYtId(url);
+    if (!vid || !title) { showToast('正しいYouTube URLとタイトルを入力してください'); return; }
+    const songs = val('ma-yt-songs').split('\n').map(x => x.trim()).filter(Boolean).map(line => {
+      const p = line.split('|').map(s => s.trim());
+      return { song_id: null, title: p[0], timestamp: p[1] || null, original_artist: getArtistName(artist_id) };
+    });
+    record = { artist_id, video_id: vid, title, url: `https://www.youtube.com/watch?v=${vid}`, published_at: val('ma-pub'), views: null, duration: '', category: val('ma-cat') || '動画', guest: val('ma-guest') || null, memo: '', songs };
+  }
+
+  const btn = document.getElementById('ma-save-btn');
+  if (btn) { btn.disabled = true; btn.textContent = '追加保存中...'; }
+  try {
+    const res = await callGasPost({ action: 'addRecord', pin, targetType, record });
+    if (btn) { btn.disabled = false; btn.textContent = 'Googleドライブへ追加する'; }
+    if (res && res.ok) {
+      DB = res.data;
+      localStorage.setItem('ma_db_cache_v24', JSON.stringify(DB));
+      updateHeaderUI(); renderApp(); closeCenterModal();
+      showToast('追加して保存しました（自動リンク完了）');
+    } else {
+      showToast(res ? res.error : '追加エラー');
+    }
+  } catch (err) {
+    if (btn) { btn.disabled = false; btn.textContent = 'Googleドライブへ追加する'; }
+    showToast('通信エラー: ' + err.message);
   }
 }
 

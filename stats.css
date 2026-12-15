@@ -102,7 +102,7 @@ background: #FFFFFF;
 border-color: var(--theme-color, #005BAC);
 }
 
-/* バージョン比率バー（白背景に映える上品で識別しやすい配色） /
+/* バージョン比率バー（白背景に映える上品で識別しやすい配色） */
 .st-ver-bar {
 display: flex;
 height: 7px;
@@ -110,13 +110,13 @@ border-radius: 999px;
 overflow: hidden;
 background: #E2E8F0;
 }
-.st-ver-mv { background: #0284C7; }      / 公式MV /
-.st-ver-live { background: #F59E0B; }    / ライブ映像 /
-.st-ver-tft { background: #0F172A; }     / THE FIRST TAKE /
-.st-ver-cover { background: #10B981; }   / 路上・弾き語り・カバー /
-.st-ver-ytm { background: #E11D48; }     / YouTube Music /
-.st-ver-spotify { background: #16A34A; } / Spotify /
-.st-ver-other { background: #94A3B8; }   / その他 */
+.st-ver-mv { background: #0284C7; }      /* 公式MV */
+.st-ver-live { background: #F59E0B; }    /* ライブ映像 */
+.st-ver-tft { background: #0F172A; }     /* THE FIRST TAKE */
+.st-ver-cover { background: #10B981; }   /* 路上・弾き語り・カバー */
+.st-ver-ytm { background: #E11D48; }     /* YouTube Music */
+.st-ver-spotify { background: #16A34A; } /* Spotify */
+.st-ver-other { background: #94A3B8; }   /* その他 */
 
 .st-dot {
 display: inline-block;

@@ -32,6 +32,9 @@ const state = {
   ytQuery: '',
   ytCategory: 'ALL',
   ytSort: 'views_desc',
+  ytFilterGuest: false,
+  ytFilterFav: false,
+  ytFilterTimestamp: false,
   favorites: {
     songs: JSON.parse(localStorage.getItem('ma_fav_songs') || '["dry_flower","betelgeuse"]'),
     videos: JSON.parse(localStorage.getItem('ma_fav_videos') || '["w0aMENa7niY"]'),
@@ -1197,26 +1200,46 @@ function renderAwardsView() {
 /**
  * YouTube動画（部分更新対応・キーボードが閉じない）
  */
-function renderYoutubeVideosItemsHtml() {
+function getFilteredYoutubeVideos() {
   const vids = getScopedItems(DB.youtube_videos).filter(v => {
     if (state.ytCategory !== 'ALL' && v.category !== state.ytCategory) return false;
+    if (state.ytFilterGuest && !v.guest) return false;
+    if (state.ytFilterFav && !state.favorites.videos.includes(v.video_id)) return false;
+    if (state.ytFilterTimestamp && !(v.songs || []).some(s => timestampToSeconds(s.timestamp) > 0)) return false;
     if (state.ytQuery) {
       const q = state.ytQuery.toLowerCase();
-      if (!`${v.title} ${v.guest || ''} ${v.memo || ''} ${(v.songs || []).map(s => s.title + ' ' + s.original_artist).join(' ')}`.toLowerCase().includes(q)) return false;
+      if (!`${v.title} ${v.guest || ''} ${v.memo || ''} ${v.category || ''} ${(v.songs || []).map(s => s.title + ' ' + (s.original_artist || '')).join(' ')}`.toLowerCase().includes(q)) return false;
     }
     return true;
-  }).sort((a, b) => state.ytSort === 'views_desc' ? (b.views || 0) - (a.views || 0) : (b.published_at || '').localeCompare(a.published_at || ''));
+  });
 
-  if (vids.length === 0) {
+  return [...vids].sort((a, b) => {
+    if (state.ytSort === 'views_desc') return (b.views || 0) - (a.views || 0);
+    if (state.ytSort === 'date_desc') return (b.published_at || '0000').localeCompare(a.published_at || '0000');
+    if (state.ytSort === 'date_asc') return (a.published_at || '9999').localeCompare(b.published_at || '9999');
+    if (state.ytSort === 'songs_desc') return (b.songs || []).length - (a.songs || []).length;
+    if (state.ytSort === 'title_asc') return (a.title || '').localeCompare(b.title || '', 'ja');
+    return 0;
+  });
+}
+
+function renderYoutubeVideosItemsHtml(vids) {
+  const list = vids || getFilteredYoutubeVideos();
+  if (list.length === 0) {
     return `
       <div class="portal-card p-6 text-center space-y-2.5">
-        <p class="text-xs font-bold text-slate-700">このアーティストのYouTube動画はまだ登録されていません</p>
-        <p class="text-[11px] text-slate-500 leading-relaxed">「MY STATS」タブで再生履歴を読み込むと、よく見ている動画が自動検出されワンタップでここへ登録できます。</p>
-        <button onclick="navigateTo('stats')" class="px-4 py-2 rounded-xl theme-bg text-white text-xs font-bold">MY STATSで動画を発掘する</button>
+        <p class="text-xs font-bold text-slate-700">条件に一致するYouTube動画がありません</p>
+        <p class="text-[11px] text-slate-500 leading-relaxed">検索条件をクリアするか、「MY STATS」や設定画面から動画を追加できます。</p>
+        <div class="flex justify-center gap-2">
+          <button onclick="resetYtFilters()" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold">条件をクリア</button>
+          <button onclick="navigateTo('stats')" class="px-3.5 py-2 rounded-xl theme-bg text-white text-xs font-bold">MY STATSで発掘</button>
+        </div>
       </div>
     `;
   }
-  return vids.map(v => `
+  return list.map(v => {
+    const isFav = state.favorites.videos.includes(v.video_id);
+    return `
     <article class="portal-card p-3 space-y-2">
       <div class="flex gap-3">
         <a href="${v.url}" target="_blank" rel="noopener noreferrer" class="relative w-32 h-20 rounded-lg overflow-hidden bg-slate-900 flex-shrink-0">
@@ -1225,45 +1248,90 @@ function renderYoutubeVideosItemsHtml() {
         </a>
         <div class="flex-1 min-w-0">
           <div class="flex items-center justify-between gap-1">
-            <span class="px-1.5 rounded bg-sky-50 theme-text text-[9px] font-bold">${escapeHtml(v.category || '動画')}</span>
-            <button onclick="openQuickEditModal('youtube', '${escapeJs(v.video_id)}')" class="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10px] font-bold text-slate-600">編集・秒数</button>
+            <span class="px-1.5 rounded bg-sky-50 theme-text text-[9px] font-bold truncate">${escapeHtml(v.category || '動画')}</span>
+            <div class="flex items-center gap-1 flex-shrink-0">
+              <button onclick="openQuickEditModal('youtube', '${escapeJs(v.video_id)}')" class="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10px] font-bold text-slate-600">編集・秒数</button>
+              <button onclick="toggleFav('videos', '${escapeJs(v.video_id)}', event)" class="p-1 rounded-full hover:bg-slate-100" title="お気に入り">
+                <svg class="w-4 h-4 ${isFav ? 'text-rose-500 fill-current' : 'text-slate-300'}" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"/>
+                </svg>
+              </button>
+            </div>
           </div>
           <a href="${v.url}" target="_blank" rel="noopener noreferrer" class="text-xs font-bold text-slate-900 line-clamp-2 mt-1 block">${escapeHtml(v.title)}</a>
-          <div class="text-[10px] text-slate-500 mt-1">${formatNumberJa(v.views)}再生 ・ ${escapeHtml(v.published_at || '')}</div>
+          <div class="text-[10px] text-slate-500 mt-1">${formatNumberJa(v.views)}再生 ・ ${escapeHtml(v.published_at || '日付未設定')}${v.guest ? ` ・ ゲスト: ${escapeHtml(v.guest)}` : ''}</div>
         </div>
       </div>
-      <div class="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
-        ${(v.songs || []).map(s => {
-          const sec = timestampToSeconds(s.timestamp);
-          const jumpUrl = sec > 0 ? `${v.url}&t=${sec}s` : v.url;
-          return `
-            <div class="inline-flex items-center rounded-md border border-slate-200 overflow-hidden text-[11px]">
-              ${s.song_id ? `<button onclick="navigateTo('song_detail',{songId:'${s.song_id}'})" class="px-2 py-1 bg-sky-50 theme-text font-bold">${escapeHtml(s.title)}</button>` : `<span class="px-2 py-1 bg-slate-100 text-slate-800 font-semibold">${escapeHtml(s.title)}</span>`}
-              <a href="${jumpUrl}" target="_blank" rel="noopener noreferrer" class="px-2 py-1 bg-rose-50 text-rose-700 font-bold border-l border-slate-200">${sec > 0 ? s.timestamp + '〜再生' : '再生'}</a>
-            </div>
-          `;
-        }).join('')}
-      </div>
+      ${(v.songs || []).length > 0 ? `
+        <div class="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
+          ${(v.songs || []).map(s => {
+            const sec = timestampToSeconds(s.timestamp);
+            const jumpUrl = sec > 0 ? `${v.url}&t=${sec}s` : v.url;
+            return `
+              <div class="inline-flex items-center rounded-md border border-slate-200 overflow-hidden text-[11px]">
+                ${s.song_id ? `<button onclick="navigateTo('song_detail',{songId:'${s.song_id}'})" class="px-2 py-1 bg-sky-50 theme-text font-bold">${escapeHtml(s.title)}</button>` : `<span class="px-2 py-1 bg-slate-100 text-slate-800 font-semibold">${escapeHtml(s.title)}</span>`}
+                <a href="${jumpUrl}" target="_blank" rel="noopener noreferrer" class="px-2 py-1 bg-rose-50 text-rose-700 font-bold border-l border-slate-200">${sec > 0 ? s.timestamp + '〜再生' : '再生'}</a>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      ` : ''}
     </article>
-  `).join('');
+  `;
+  }).join('');
 }
 
 function updateYoutubeVideosPartial() {
+  const vids = getFilteredYoutubeVideos();
+  const cnt = document.getElementById('yt-result-count');
   const c = document.getElementById('yt-videos-container');
-  if (c) c.innerHTML = renderYoutubeVideosItemsHtml();
+  if (cnt) cnt.textContent = vids.length;
+  if (c) c.innerHTML = renderYoutubeVideosItemsHtml(vids);
+}
+
+function resetYtFilters() {
+  state.ytQuery = '';
+  state.ytCategory = 'ALL';
+  state.ytFilterGuest = false;
+  state.ytFilterFav = false;
+  state.ytFilterTimestamp = false;
+  renderApp();
 }
 
 function renderYoutubeVideosView() {
+  const scoped = getScopedItems(DB.youtube_videos);
+  const categories = ['ALL', ...Array.from(new Set(scoped.map(v => v.category).filter(Boolean)))];
+  const vids = getFilteredYoutubeVideos();
+
   return `
     <div class="pt-3 px-3.5 space-y-3">
-      <section class="portal-card p-3.5 space-y-2.5">
-        <input type="search" autocomplete="off" value="${escapeHtml(state.ytQuery)}" oninput="state.ytQuery=this.value; updateYoutubeVideosPartial();" placeholder="曲名・原曲アーティスト・ゲストで検索" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm sm:text-xs focus:outline-none focus:bg-white">
+      <section class="portal-card p-3.5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h1 class="text-sm font-bold text-slate-900">YouTube動画データベース</h1>
+          <button onclick="resetYtFilters()" class="text-[11px] font-semibold theme-text hover:underline">条件をクリア</button>
+        </div>
+        <input type="search" autocomplete="off" value="${escapeHtml(state.ytQuery)}" oninput="state.ytQuery=this.value; updateYoutubeVideosPartial();" placeholder="曲名・原曲アーティスト・ゲスト・メモで検索" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm sm:text-xs focus:outline-none focus:bg-white">
         <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
-          ${['ALL', 'コラボ歌唱', 'ソロアコースティック・バンド', 'サプライズ', '路上ライブ', 'カバー', 'カラオケ企画'].map(c => `<button onclick="state.ytCategory='${c}'; renderApp();" class="px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border ${state.ytCategory === c ? 'theme-bg text-white theme-border' : 'bg-white text-slate-600 border-slate-200'}">${c === 'ALL' ? 'すべて' : c}</button>`).join('')}
+          ${categories.map(c => `<button onclick="state.ytCategory='${escapeJs(c)}'; renderApp();" class="px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border ${state.ytCategory === c ? 'theme-bg text-white theme-border' : 'bg-white text-slate-600 border-slate-200'}">${c === 'ALL' ? 'すべて' : escapeHtml(c)}</button>`).join('')}
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <button onclick="state.ytFilterGuest=!state.ytFilterGuest; renderApp();" class="px-2.5 py-1 rounded-full text-[11px] font-semibold border ${state.ytFilterGuest ? 'theme-bg text-white theme-border' : 'bg-slate-50 text-slate-600 border-slate-200'}">コラボ・ゲストあり</button>
+          <button onclick="state.ytFilterTimestamp=!state.ytFilterTimestamp; renderApp();" class="px-2.5 py-1 rounded-full text-[11px] font-semibold border ${state.ytFilterTimestamp ? 'bg-amber-500 text-white border-amber-500' : 'bg-slate-50 text-slate-600 border-slate-200'}">秒数ジャンプあり</button>
+          <button onclick="state.ytFilterFav=!state.ytFilterFav; renderApp();" class="px-2.5 py-1 rounded-full text-[11px] font-semibold border ${state.ytFilterFav ? 'bg-rose-500 text-white border-rose-500' : 'bg-slate-50 text-slate-600 border-slate-200'}">お気に入りのみ</button>
+        </div>
+        <div class="flex items-center justify-between pt-2 border-t border-slate-100">
+          <span class="text-xs font-bold text-slate-700"><span id="yt-result-count" class="theme-text text-sm">${vids.length}</span>本 表示</span>
+          <select onchange="state.ytSort=this.value; updateYoutubeVideosPartial();" class="text-[11px] font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-md px-2 py-1">
+            <option value="views_desc" ${state.ytSort === 'views_desc' ? 'selected' : ''}>再生回数が多い順</option>
+            <option value="date_desc" ${state.ytSort === 'date_desc' ? 'selected' : ''}>公開日が新しい順</option>
+            <option value="date_asc" ${state.ytSort === 'date_asc' ? 'selected' : ''}>公開日が古い順</option>
+            <option value="songs_desc" ${state.ytSort === 'songs_desc' ? 'selected' : ''}>収録曲が多い順</option>
+            <option value="title_asc" ${state.ytSort === 'title_asc' ? 'selected' : ''}>タイトル順</option>
+          </select>
         </div>
       </section>
       <section id="yt-videos-container" class="space-y-2.5">
-        ${renderYoutubeVideosItemsHtml()}
+        ${renderYoutubeVideosItemsHtml(vids)}
       </section>
     </div>
   `;

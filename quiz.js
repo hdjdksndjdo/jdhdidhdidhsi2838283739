@@ -1596,6 +1596,7 @@
                   </div>
                 </div>
                 <div class="flex items-center gap-1 flex-shrink-0">
+                  <button type="button" onclick="LyricsQuiz.openAudioFix('${escapeJs(s.song_id)}')" class="px-2 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-[10px] font-bold">音源</button>
                   ${has ? `<button type="button" onclick="LyricsQuiz.setFillOpt('scope','${s.song_id}'); LyricsQuiz.startFill();" class="px-2 py-1 rounded-lg bg-sky-50 theme-text text-[10px] font-bold">テスト</button>` : ''}
                   <button type="button" onclick="LyricsQuiz.openEditor('${s.song_id}')" class="px-2.5 py-1 rounded-lg ${has ? 'border border-slate-200 bg-white text-slate-700' : 'theme-bg text-white'} text-[10px] font-bold">${has ? '編集' : '＋ 登録'}</button>
                 </div>
@@ -1688,18 +1689,34 @@
             <button onclick="LyricsQuiz.applyAudioOverride('${escapeJs(songId)}','exclude','')" class="py-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-600 font-bold">出題から除外する</button>
           </div>
           <div class="text-[11px] font-bold text-slate-600">Apple Music 試聴候補から正しい曲を選ぶ：</div>
+          <div class="flex gap-1.5">
+            <input id="qz-fix-q" value="${escapeHtml(getArtistName(song.artist_id) + ' ' + song.title)}" placeholder="検索ワードを変更（例: ざらめ Heart beat）" class="flex-1 px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs">
+            <button type="button" onclick="LyricsQuiz.searchAudioFix('${escapeJs(songId)}')" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold">再検索</button>
+          </div>
           <div id="qz-fix-list" class="space-y-1.5 text-slate-500">候補を検索中...</div>
         </div>
       `;
       showModal();
-      const list = await searchAppleCandidates(song);
+      window.LyricsQuiz.searchAudioFix(songId);
+    },
+    searchAudioFix: async songId => {
       const box = document.getElementById('qz-fix-list');
-      if (!box) return;
+      const qVal = (document.getElementById('qz-fix-q')?.value || '').trim();
+      if (!box || !qVal) return;
+      box.innerHTML = '候補を検索中...';
+      let list = [];
+      try {
+        const res = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(qVal)}&country=jp&entity=song&limit=10`);
+        if (res.ok) {
+          const json = await res.json();
+          list = (json.results || []).filter(r => r.previewUrl);
+        }
+      } catch (e) {}
       if (list.length === 0) {
-        box.innerHTML = '<div class="p-3 rounded-lg bg-slate-50 text-center">Apple試聴候補が見つかりません。上の「YouTube音源に切替」または「出題から除外」を選んでください。</div>';
+        box.innerHTML = '<div class="p-3 rounded-lg bg-slate-50 text-center">候補が見つかりません。検索ワードを変えるか「YouTube音源に切替」を選んでください。</div>';
         return;
       }
-      box.innerHTML = list.map((c, idx) => `
+      box.innerHTML = list.map(c => `
         <div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
           <div class="min-w-0 flex-1">
             <div class="font-bold text-slate-900 truncate">${escapeHtml(c.trackName)}</div>

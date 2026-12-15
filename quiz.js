@@ -396,7 +396,7 @@
     if (!item) return;
 
     stopAllAudio();
-    const playSec = fullAfterAnswer ? 28 : Math.min(25, (sess.currentMaxSec || qz.introDuration) + extraSeconds);
+    const playSec = fullAfterAnswer ? 30 : Math.min(30, (sess.currentMaxSec || qz.introDuration) + extraSeconds);
     if (!fullAfterAnswer) sess.currentMaxSec = playSec;
 
     if (item.engine === 'apple') {
@@ -1500,6 +1500,28 @@
             <div class="h-1.5 rounded-full bg-slate-200 overflow-hidden"><div id="qz-audio-progress" class="h-full theme-bg transition-all" style="width:0%"></div></div>
             <div id="qz-audio-status" class="text-[11px] font-bold text-slate-600">${sess.answered ? '答え合わせ中（続きも聴けます）' : '再生ボタンを押して聴いてみよう'}</div>
           </div>
+
+          <div class="flex items-center justify-center gap-2 flex-wrap">
+            ${!sess.answered ? `
+              <button type="button" onclick="LyricsQuiz.playIntro(0, false)" class="px-5 py-2.5 rounded-full theme-bg text-white text-xs font-extrabold shadow-sm">▶ ${sess.currentMaxSec}秒 再生</button>
+              <button type="button" onclick="LyricsQuiz.playIntro(3, false)" class="px-3 py-2 rounded-full border border-slate-300 bg-white text-slate-700 text-[11px] font-bold">+3秒</button>
+              <button type="button" onclick="LyricsQuiz.stopAudio()" class="px-3 py-2 rounded-full border border-slate-200 bg-white text-slate-500 text-[11px] font-bold">■ 停止</button>
+            ` : `
+              <button type="button" onclick="LyricsQuiz.playIntro(0, true)" class="px-4 py-2 rounded-full border border-slate-300 bg-white text-slate-800 text-xs font-bold">♪ 答えの曲を聴く</button>
+              <button type="button" onclick="LyricsQuiz.stopAudio()" class="px-3 py-2 rounded-full border border-slate-200 bg-white text-slate-500 text-xs font-bold">■ 停止</button>
+              <button type="button" onclick="LyricsQuiz.openAudioFix('${escapeJs(q.song.song_id)}')" class="px-3 py-2 rounded-full border border-amber-300 bg-amber-50 text-amber-800 text-[11px] font-bold">音源が違う？修正</button>
+            `}
+          </div>
+
+          ${!sess.answered ? `
+            <div class="flex items-center justify-center gap-1 flex-wrap pt-1">
+              <span class="text-[9px] font-bold text-slate-400 mr-1">秒数変更:</span>
+              ${[0.5, 1, 2, 3, 5, 10, 20].map(sec => `
+                <button type="button" onclick="LyricsQuiz.setIntroPlaySec(${sec})" class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${Number(sess.currentMaxSec) === sec ? 'theme-bg text-white theme-border' : 'bg-white text-slate-600 border-slate-200'}">${sec}s</button>
+              `).join('')}
+            </div>
+          ` : ''}
+        </div>
 
         <!-- 4択 -->
         <div class="space-y-2">

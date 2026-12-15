@@ -769,10 +769,11 @@ function renderSongDetailView(songId) {
     <div class="bg-white min-h-screen">
       <div class="sticky top-[125px] z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-3.5 py-2.5 flex items-center justify-between">
         <button onclick="navigateTo('songs')" class="text-xs font-bold theme-text hover:underline">&lt; 楽曲一覧へ戻る</button>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-1.5">
+          <button onclick="if(window.LyricsQuiz){LyricsQuiz.openEditor('${escapeJs(song.song_id)}');}else{showToast('quiz.js追加後に使えます');}" class="px-2 py-1 rounded border border-sky-200 bg-sky-50 text-[10px] font-bold theme-text hover:bg-sky-100">歌詞</button>
           <button onclick="openQuickEditModal('song', '${escapeJs(song.song_id)}')" class="px-2 py-1 rounded border border-slate-200 text-[10px] font-bold text-slate-600 hover:bg-slate-50">編集</button>
-          <button onclick="openQuickImageModal('song', '${escapeJs(song.song_id)}')" class="px-2 py-1 rounded border border-slate-200 text-[10px] font-bold text-slate-600 hover:bg-slate-50">ジャケ写変更</button>
-          <button onclick="toggleFav('songs', '${song.song_id}', event)" class="px-2.5 py-1 rounded border ${isFav ? 'border-rose-200 bg-rose-50 text-rose-600' : 'border-slate-200 text-slate-600'} text-xs font-bold">${isFav ? '登録済' : 'お気に入り'}</button>
+          <button onclick="openQuickImageModal('song', '${escapeJs(song.song_id)}')" class="px-2 py-1 rounded border border-slate-200 text-[10px] font-bold text-slate-600 hover:bg-slate-50">ジャケ写</button>
+          <button onclick="toggleFav('songs', '${song.song_id}', event)" class="px-2 py-1 rounded border ${isFav ? 'border-rose-200 bg-rose-50 text-rose-600' : 'border-slate-200 text-slate-600'} text-[11px] font-bold">${isFav ? '登録済' : 'お気に入り'}</button>
         </div>
       </div>
 

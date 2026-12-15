@@ -4,12 +4,15 @@
  */
 (function () {
   const LS_LYRICS_KEY = 'ma_lyrics_store_v1';
-  const LS_PREVIEW_KEY = 'ma_apple_preview_cache_v1';
+  const LS_PREVIEW_KEY = 'ma_apple_preview_cache_v2';
+  const LS_AUDIO_OVR_KEY = 'ma_intro_audio_override_v1';
 
   function getDB() { return (typeof DB !== 'undefined' && DB) ? DB : null; }
   function getAppState() { return (typeof state !== 'undefined' && state) ? state : null; }
 
   const previewCache = JSON.parse(localStorage.getItem(LS_PREVIEW_KEY) || '{}');
+  const audioOverrides = JSON.parse(localStorage.getItem(LS_AUDIO_OVR_KEY) || '{}');
+  function saveAudioOverrides() { localStorage.setItem(LS_AUDIO_OVR_KEY, JSON.stringify(audioOverrides)); }
 
   const qz = {
     subTab: 'hub', // 'hub' | 'fill' | 'flash' | 'song_pick' | 'intro' | 'library'
@@ -250,26 +253,90 @@
     }
   }
 
-  async function fetchApplePreviewUrl(song) {
-    if (!song) return null;
-    if (previewCache[song.song_id] !== undefined) {
-      return previewCache[song.song_id] === 'NONE' ? null : previewCache[song.song_id];
+  const ARTIST_ALIAS_HINTS = {
+    yuuri: ['優里', 'yuuri'],
+    mrs_green_apple: ['mrs. green apple', 'mrs green apple', 'ミセス'],
+    yoasobi: ['yoasobi', 'ヨアソビ']
+  };
+
+  function scoreAppleCandidate(cand, song, artistKeys) {
+    if (!cand || !cand.previewUrl) return -999;
+    const rawTrack = String(cand.trackName || '');
+    const rawArtist = String(cand.artistName || '');
+    const normTrack = normalizeForCompare(rawTrack);
+    const normArtist = normalizeForCompare(rawArtist);
+    const targetTitle = normalizeForCompare(song.title.replace(/\s*-.*ver\.-|\s*\(.*?\)/gi, ''));
+    const lowerTrack = rawTrack.toLowerCase();
+
+    // アーティスト名の一致チェック（完全不一致は強制除外して別人の曲の誤爆を防ぐ）
+    const artistOk = artistKeys.some(k => normArtist.includes(k) || k.includes(normArtist));
+    if (!artistOk) return -500;
+
+    // 曲名の一致チェック
+    let score = 0;
+    if (normTrack === targetTitle) score += 100;
+    else if (targetTitle.length >= 2 && normTrack.startsWith(targetTitle)) score += 75;
+    else if (targetTitle.length >= 2 && normTrack.includes(targetTitle)) score += 55;
+    else return -400; // 曲名が入っていない未配信曲の別曲誤爆を防止
+
+    // カラオケ・インスト・オルゴール・カバー等を大幅減点
+    if (/(karaoke|カラオケ|instrumental|インスト|off vocal|オフボーカル|オルゴール|music box|piano cover|cover|covered)/i.test(lowerTrack + ' ' + rawArtist)) {
+      score -= 120;
     }
+    // オリジナル曲なのにオーケストラ・英語・ピアノ版が当たった場合は減点
+    if (!song.version_type || song.version_type === 'original') {
+      if (/(オーケストラ|orchestra|piano ver|english ver|chinese ver|first take|acoustic)/i.test(lowerTrack)) {
+        score -= 40;
+      }
+    }
+    return score;
+  }
+
+  async function searchAppleCandidates(song) {
     const artistName = typeof getArtistName === 'function' ? getArtistName(song.artist_id) : '';
     const cleanTitle = song.title.replace(/\s*-.*ver\.-|\s*\(.*?\)/gi, '').trim();
     const term = encodeURIComponent(`${artistName} ${cleanTitle}`);
     try {
-      const res = await fetch(`https://itunes.apple.com/search?term=${term}&country=jp&entity=song&limit=3`);
-      if (res.ok) {
-        const json = await res.json();
-        const hit = (json.results || []).find(r => r.previewUrl);
-        if (hit && hit.previewUrl) {
-          previewCache[song.song_id] = hit.previewUrl;
-          localStorage.setItem(LS_PREVIEW_KEY, JSON.stringify(previewCache));
-          return hit.previewUrl;
-        }
-      }
-    } catch (e) {}
+      const res = await fetch(`https://itunes.apple.com/search?term=${term}&country=jp&entity=song&limit=10`);
+      if (!res.ok) return [];
+      const json = await res.json();
+      return (json.results || []).filter(r => r.previewUrl);
+    } catch (e) {
+      return [];
+    }
+  }
+
+  async function fetchApplePreviewUrl(song) {
+    if (!song) return null;
+    const ovr = audioOverrides[song.song_id];
+    if (ovr) {
+      if (ovr.type === 'exclude' || ovr.type === 'youtube') return null;
+      if (ovr.type === 'apple' && ovr.url) return ovr.url;
+    }
+    if (previewCache[song.song_id] !== undefined) {
+      return previewCache[song.song_id] === 'NONE' ? null : previewCache[song.song_id];
+    }
+    const db = getDB();
+    const artObj = db && db.artists ? db.artists.find(a => a.artist_id === song.artist_id) : null;
+    const rawKeys = [
+      artObj ? artObj.name : '',
+      artObj ? artObj.short_name : '',
+      ...(artObj && Array.isArray(artObj.aliases) ? artObj.aliases : []),
+      ...(ARTIST_ALIAS_HINTS[song.artist_id] || [])
+    ].filter(Boolean).map(normalizeForCompare);
+    const artistKeys = Array.from(new Set(rawKeys));
+
+    const results = await searchAppleCandidates(song);
+    let best = null, bestScore = 10; // 10点未満は誤爆とみなして採用しない
+    results.forEach(r => {
+      const sc = scoreAppleCandidate(r, song, artistKeys);
+      if (sc > bestScore) { bestScore = sc; best = r; }
+    });
+    if (best && best.previewUrl) {
+      previewCache[song.song_id] = best.previewUrl;
+      localStorage.setItem(LS_PREVIEW_KEY, JSON.stringify(previewCache));
+      return best.previewUrl;
+    }
     previewCache[song.song_id] = 'NONE';
     localStorage.setItem(LS_PREVIEW_KEY, JSON.stringify(previewCache));
     return null;
@@ -666,7 +733,7 @@
   async function startIntroQuiz() {
     stopAllAudio();
     const appSt = getAppState();
-    let pool = getScopedOriginalSongs();
+    let pool = getScopedOriginalSongs().filter(s => !(audioOverrides[s.song_id] && audioOverrides[s.song_id].type === 'exclude'));
     if (qz.introScope === 'fav' && appSt) {
       pool = pool.filter(s => appSt.favorites.songs.includes(s.song_id));
     } else if (qz.introScope === 'lyrics') {
@@ -679,6 +746,15 @@
 
     if (qz.introEngine === 'youtube') {
       pool = pool.filter(s => !!getSongYoutubeVideoId(s));
+    } else {
+      // 未配信が確定している曲（release_dateなし かつ キャッシュNONE かつ 手動設定なし）を優先除外
+      pool = pool.filter(s => {
+        const ovr = audioOverrides[s.song_id];
+        if (ovr && ovr.type === 'apple' && ovr.url) return true;
+        if (ovr && ovr.type === 'youtube') return !!getSongYoutubeVideoId(s);
+        if (previewCache[s.song_id] === 'NONE') return !!getSongYoutubeVideoId(s);
+        return true;
+      });
     }
 
     if (pool.length < 4) {
@@ -686,18 +762,43 @@
       return;
     }
 
+    showToast('音源を確認して問題を準備中...');
     const allScoped = getScopedOriginalSongs();
-    const selected = shuffle(pool).slice(0, Math.min(qz.introCount, pool.length));
-    const questions = selected.map(song => {
+    const candidates = shuffle(pool);
+    const questions = [];
+
+    for (const song of candidates) {
+      if (questions.length >= qz.introCount) break;
+      const ovr = audioOverrides[song.song_id];
+      const ytId = getSongYoutubeVideoId(song);
+      let engine = (ovr && ovr.type === 'youtube') ? 'youtube' : qz.introEngine;
+      let previewUrl = null;
+
+      if (engine === 'apple') {
+        previewUrl = await fetchApplePreviewUrl(song);
+        if (!previewUrl) {
+          // Apple未配信でもYouTube音源があれば自動フォールバック、無ければスキップ
+          if (ytId) engine = 'youtube';
+          else continue;
+        }
+      } else if (!ytId) {
+        continue;
+      }
+
       const others = shuffle(allScoped.filter(s => s.song_id !== song.song_id)).slice(0, 3);
-      return {
+      questions.push({
         song,
-        engine: qz.introEngine,
-        previewUrl: (previewCache[song.song_id] && previewCache[song.song_id] !== 'NONE') ? previewCache[song.song_id] : null,
-        ytVideoId: getSongYoutubeVideoId(song),
+        engine,
+        previewUrl,
+        ytVideoId: ytId,
         choices: shuffle([song, ...others])
-      };
-    });
+      });
+    }
+
+    if (questions.length === 0) {
+      showToast('再生可能な音源が見つかりませんでした');
+      return;
+    }
 
     qz.introSession = {
       questions,
@@ -713,14 +814,8 @@
       isNewBest: false
     };
     qz.subTab = 'intro';
+    if (questions.some(q => q.engine === 'youtube')) ensureYoutubeApi();
     refreshQuizView();
-
-    // 最初の2曲のApple試聴URLを裏で先読み
-    if (qz.introEngine === 'apple') {
-      questions.slice(0, 2).forEach(q => { if (!q.previewUrl) fetchApplePreviewUrl(q.song).then(u => { q.previewUrl = u; }); });
-    } else {
-      ensureYoutubeApi();
-    }
   }
 
   function answerIntro(songId) {
@@ -1321,28 +1416,39 @@
             </div>
           </div>
 
-          <div class="space-y-1.5">
-            <label class="text-[10px] font-bold text-slate-500 block">③ 再生秒数（短いほど高得点！）</label>
-            <div class="flex gap-1.5">
-              ${[
-                [1, '1秒（神）'],
-                [3, '3秒（上級）'],
-                [5, '5秒（標準）'],
-                [10, '10秒（安心）']
-              ].map(([sec, lbl]) => `<button type="button" onclick="LyricsQuiz.setIntroOpt('dur', ${sec})" class="qz-pill ${qz.introDuration === sec ? 'active' : ''}">${lbl}</button>`).join('')}
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <label class="text-[10px] font-bold text-slate-500">③ 再生秒数（自由に調整OK・短いほど高得点）</label>
+              <span class="text-xs font-extrabold theme-text">${qz.introDuration}秒</span>
             </div>
+            <div class="flex flex-wrap gap-1.5">
+              ${[
+                [0.5, '0.5秒'],
+                [1, '1秒'],
+                [2, '2秒'],
+                [3, '3秒'],
+                [5, '5秒'],
+                [10, '10秒'],
+                [15, '15秒'],
+                [30, '30秒(フル)']
+              ].map(([sec, lbl]) => `<button type="button" onclick="LyricsQuiz.setIntroOpt('dur', ${sec})" class="qz-pill ${Number(qz.introDuration) === sec ? 'active' : ''}">${lbl}</button>`).join('')}
+            </div>
+            <input type="range" min="0.5" max="30" step="0.5" value="${qz.introDuration}" oninput="LyricsQuiz.setIntroOpt('dur', this.value)" class="w-full accent-[#005BAC]">
           </div>
 
           <div class="space-y-1.5">
             <label class="text-[10px] font-bold text-slate-500 block">④ 問題数</label>
             <div class="flex gap-1.5">
-              ${[5, 10, 15].map(n => `<button type="button" onclick="LyricsQuiz.setIntroOpt('count', ${n})" class="qz-pill ${qz.introCount === n ? 'active' : ''}">${n}問</button>`).join('')}
+              ${[5, 10, 15, 20].map(n => `<button type="button" onclick="LyricsQuiz.setIntroOpt('count', ${n})" class="qz-pill ${qz.introCount === n ? 'active' : ''}">${n}問</button>`).join('')}
             </div>
           </div>
 
-          <button type="button" onclick="LyricsQuiz.startIntro()" class="w-full py-3 rounded-xl theme-bg text-white font-extrabold text-sm shadow-sm">🎧 イントロクイズ開始！</button>
+          <button type="button" onclick="LyricsQuiz.startIntro()" class="w-full py-3 rounded-xl theme-bg text-white font-extrabold text-sm shadow-sm">🎧 イントロクイズ開始（${qz.introDuration}秒）</button>
+          <div class="text-right">
+            <button type="button" onclick="LyricsQuiz.clearAudioCache()" class="text-[10px] text-slate-400 underline font-bold">音源キャッシュをリセットして再取得</button>
+          </div>
         </section>
-      `;
+        `;
     }
 
     if (sess.finished) {
@@ -1394,18 +1500,6 @@
             <div class="h-1.5 rounded-full bg-slate-200 overflow-hidden"><div id="qz-audio-progress" class="h-full theme-bg transition-all" style="width:0%"></div></div>
             <div id="qz-audio-status" class="text-[11px] font-bold text-slate-600">${sess.answered ? '答え合わせ中（続きも聴けます）' : '再生ボタンを押して聴いてみよう'}</div>
           </div>
-
-          <div class="flex items-center justify-center gap-2 flex-wrap">
-            ${!sess.answered ? `
-              <button type="button" onclick="LyricsQuiz.playIntro(0, false)" class="px-5 py-2.5 rounded-full theme-bg text-white text-xs font-extrabold shadow-sm">▶ ${sess.currentMaxSec}秒 再生</button>
-              <button type="button" onclick="LyricsQuiz.playIntro(3, false)" class="px-3 py-2 rounded-full border border-slate-300 bg-white text-slate-700 text-[11px] font-bold">+3秒ヒント</button>
-              <button type="button" onclick="LyricsQuiz.stopAudio()" class="px-3 py-2 rounded-full border border-slate-200 bg-white text-slate-500 text-[11px] font-bold">■ 停止</button>
-            ` : `
-              <button type="button" onclick="LyricsQuiz.playIntro(0, true)" class="px-4 py-2 rounded-full border border-slate-300 bg-white text-slate-800 text-xs font-bold">♪ 答えの曲を聴く</button>
-              <button type="button" onclick="LyricsQuiz.stopAudio()" class="px-3 py-2 rounded-full border border-slate-200 bg-white text-slate-500 text-xs font-bold">■ 停止</button>
-            `}
-          </div>
-        </div>
 
         <!-- 4択 -->
         <div class="space-y-2">
@@ -1538,12 +1632,82 @@
       if (k === 'count') qz.introCount = Number(v);
       refreshQuizView();
     },
+    setIntroPlaySec: sec => {
+      qz.introDuration = Number(sec);
+      if (qz.introSession) qz.introSession.currentMaxSec = Number(sec);
+      refreshQuizView();
+      playCurrentIntro(0, false);
+    },
     startIntro: startIntroQuiz,
     resetIntro: () => { stopAllAudio(); qz.introSession = null; refreshQuizView(); },
     playIntro: playCurrentIntro,
     stopAudio: stopAllAudio,
     answerIntro,
     nextIntro: nextIntroQuestion,
+    clearAudioCache: () => {
+      Object.keys(previewCache).forEach(k => delete previewCache[k]);
+      localStorage.removeItem(LS_PREVIEW_KEY);
+      showToast('音源キャッシュをリセットしました（次回から高精度で再取得）');
+    },
+    openAudioFix: async songId => {
+      stopAllAudio();
+      const song = getSongById(songId);
+      if (!song) return;
+      const content = document.getElementById('center-modal-content');
+      if (!content) return;
+      content.innerHTML = `
+        <div class="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
+          <h2 class="text-sm font-bold truncate">音源を修正：${escapeHtml(song.title)}</h2>
+          <button onclick="LyricsQuiz.stopAudio(); closeCenterModal();" class="px-2.5 py-1 rounded bg-white/15 text-xs font-bold">閉じる</button>
+        </div>
+        <div class="p-4 space-y-3 text-xs overflow-y-auto flex-1">
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="LyricsQuiz.applyAudioOverride('${escapeJs(songId)}','youtube','')" class="py-2 rounded-xl border border-sky-200 bg-sky-50 theme-text font-bold">YouTube音源に切替</button>
+            <button onclick="LyricsQuiz.applyAudioOverride('${escapeJs(songId)}','exclude','')" class="py-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-600 font-bold">出題から除外する</button>
+          </div>
+          <div class="text-[11px] font-bold text-slate-600">Apple Music 試聴候補から正しい曲を選ぶ：</div>
+          <div id="qz-fix-list" class="space-y-1.5 text-slate-500">候補を検索中...</div>
+        </div>
+      `;
+      showModal();
+      const list = await searchAppleCandidates(song);
+      const box = document.getElementById('qz-fix-list');
+      if (!box) return;
+      if (list.length === 0) {
+        box.innerHTML = '<div class="p-3 rounded-lg bg-slate-50 text-center">Apple試聴候補が見つかりません。上の「YouTube音源に切替」または「出題から除外」を選んでください。</div>';
+        return;
+      }
+      box.innerHTML = list.map((c, idx) => `
+        <div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="font-bold text-slate-900 truncate">${escapeHtml(c.trackName)}</div>
+            <div class="text-[10px] text-slate-500 truncate">${escapeHtml(c.artistName)} ・ ${escapeHtml(c.collectionName || '')}</div>
+          </div>
+          <div class="flex items-center gap-1 flex-shrink-0">
+            <button type="button" onclick="LyricsQuiz.testAudioUrl('${escapeJs(c.previewUrl)}')" class="px-2 py-1 rounded bg-white border border-slate-300 text-[10px] font-bold">▶ 試聴</button>
+            <button type="button" onclick="LyricsQuiz.applyAudioOverride('${escapeJs(songId)}','apple','${escapeJs(c.previewUrl)}')" class="px-2 py-1 rounded theme-bg text-white text-[10px] font-bold">決定</button>
+          </div>
+        </div>
+      `).join('');
+    },
+    testAudioUrl: url => {
+      stopAllAudio();
+      if (!qz.audioEl) qz.audioEl = new Audio();
+      qz.audioEl.src = url;
+      qz.audioEl.play().catch(() => showToast('再生できませんでした'));
+    },
+    applyAudioOverride: (songId, type, url) => {
+      stopAllAudio();
+      if (type === 'clear') delete audioOverrides[songId];
+      else audioOverrides[songId] = { type, url: url || null };
+      saveAudioOverrides();
+      if (type === 'apple' && url) {
+        previewCache[songId] = url;
+        localStorage.setItem(LS_PREVIEW_KEY, JSON.stringify(previewCache));
+      }
+      closeCenterModal();
+      showToast(type === 'exclude' ? 'この曲をイントロ出題から除外しました' : (type === 'youtube' ? 'YouTube音源に切り替えました' : '正しい試聴音源を保存しました'));
+    },
     // ライブラリ
     setLibQuery: v => { qz.libQuery = v; refreshQuizView(); },
     setLibFilter: v => { qz.libFilter = v; refreshQuizView(); }
